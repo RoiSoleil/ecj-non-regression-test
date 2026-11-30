@@ -179,7 +179,7 @@ jobs:
           path: ~/.cache/lombok-agent
           key: lombok-${{ hashFiles('scripts/lombok-agent.sh') }}
       - id: m2-seed-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/m2-seed
           key: m2-seed-${{ hashFiles('settings/m2-seed.txt', 'scripts/seed-m2.sh') }}-
@@ -195,7 +195,7 @@ jobs:
           if [ -n "$(find "$HOME/.cache/m2-seed" -type f 2>/dev/null | head -1)" ]; then
             echo "key=$PREFIX-$(cd "$HOME/.cache/m2-seed" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/cache/save@v5
+      - uses: actions/cache/save@v6
         if: steps.m2-seed.outputs.key != '' && steps.m2-seed.outputs.key != steps.m2-seed-cache.outputs.cache-matched-key
         with:
           path: ~/.cache/m2-seed
