@@ -70,7 +70,7 @@ jobs:
         with:
           path: ~/.m2/repository
           key: ${{ matrix.cache_key }}
-      - uses: actions/cache/restore@v5
+      - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/m2-seed
           key: m2-seed-${{ hashFiles('settings/m2-seed.txt', 'scripts/seed-m2.sh') }}-
