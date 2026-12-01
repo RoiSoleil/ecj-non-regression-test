@@ -108,7 +108,7 @@ def verdict(directory, name):
 names = sorted({path.name[:-len(f'-{label}.status')] for label in (baseline, head)
                 for path in results.glob(f'*-{label}.status')}) if any(results.glob(f'*-{head}.status')) else []
 def lost(result):
-    return result[0] not in TESTED or result[1] not in TESTED
+    return result[0] not in BUILT or result[1] not in BUILT
 
 
 if options.suspects:
