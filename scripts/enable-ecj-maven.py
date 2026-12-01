@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 POM, ECJ_VERSION = sys.argv[1], sys.argv[2]
 PLEXUS_ECLIPSE = "2.15.0"
 COMPILER_PLUGIN = "3.13.0"
+MERAPI_COMPILER_PLUGIN = "3.16.0"
 MERAPI = ECJ_VERSION == 'merapi'
 MERAPI_JAVAC = os.environ.get('MERAPI_JAVAC', '')
 if MERAPI and not MERAPI_JAVAC:
@@ -29,6 +30,8 @@ xml_parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis
 xml_parser.feed(original)
 tree = ET.ElementTree(xml_parser.close())
 project = tree.getroot()
+if project.tag.rpartition('}')[2] != 'project':
+    sys.exit(0)
 ns = project.tag[1:].partition('}')[0] if project.tag.startswith('{') else ''  # a pom may have no namespace
 if ns:
     ET.register_namespace('', ns)
@@ -222,12 +225,14 @@ def add_ecj(plugin):
     if ECJ_ARGS and plugin not in MANAGED:
         add_ecj_args(plugin, configuration)
 
-def recent_compiler_plugin(plugin):
+def recent_compiler_plugin(plugin, recent=COMPILER_PLUGIN, resolved=False):
     version = plugin.find(q('version'))
     if version is None:
-        text(plugin, 'version', COMPILER_PLUGIN)
-    elif version.text and (version.text.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', version.text)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
-        version.text = COMPILER_PLUGIN
+        text(plugin, 'version', recent)
+        return
+    value = resolve((version.text or '').strip()) if resolved else version.text
+    if value and (value.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
+        version.text = recent
 
 def add_merapi(plugin):
     configuration = child(plugin, 'configuration')
@@ -243,9 +248,18 @@ def add_merapi(plugin):
         text(dependency, 'groupId', 'io.github.roisoleil')
         text(dependency, 'artifactId', 'merapi-maven')
         text(dependency, 'version', MERAPI_MAVEN_VERSION)
-        recent_compiler_plugin(plugin)
+        recent_compiler_plugin(plugin, MERAPI_COMPILER_PLUGIN, resolved=True)
         settings = (('compilerId', 'merapi'), ('fork', 'false'), ('executable', MERAPI_JAVAC),
                     ('forceJavacCompilerUse', 'false'), ('forceLegacyJavacApi', 'false'))
+    if not MERAPI_FORK:
+        for args in plugin.iter(q('compilerArgs')):
+            move_jvm_args(args)
+        configuration_fork = configuration.findtext(q('fork')) or PROPERTIES.get('maven.compiler.fork', '')
+        for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
+            fork = config.findtext(q('fork')) or configuration_fork
+            args = config.find(q('compilerArgs'))
+            if args is not None and resolve(fork.strip()) == 'true':
+                basedir_processor_options(args)
     for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
         if config is not configuration and not any(config.find(q(tag)) is not None for tag, _ in settings):
             continue
@@ -276,6 +290,47 @@ def override_effective_args(plugin, level):
         args = ET.SubElement(execution_configuration, q('compilerArgs'), {'combine.self': 'override'})
         for value in cleaned:
             text(args, 'arg', value)
+
+def move_jvm_args(args):
+    jvm_option = None
+    for arg in list(args):
+        if not isinstance(arg.tag, str):
+            continue
+        value = resolve((arg.text or '').strip())
+        if jvm_option is not None and value.startswith('-J'):
+            if JVM_ARGS_FILE and '${' not in value:
+                with open(JVM_ARGS_FILE, 'a') as jvm_args:
+                    jvm_args.write(f'{jvm_option}={value[2:]}\n')
+            else:
+                print(f'{POM}: JVM option of the compiler arguments dropped: {jvm_option} {value[2:]}')
+            jvm_option = None
+            args.remove(arg)
+            continue
+        jvm_option = None
+        if value.startswith('-J'):
+            if value[2:] in ('--add-opens', '--add-exports', '--add-modules', '--add-reads'):
+                jvm_option = value[2:]
+            elif JVM_ARGS_FILE and '${' not in value and value[2:].startswith(('--add-opens=', '--add-exports=', '--add-modules=', '--add-reads=')):
+                with open(JVM_ARGS_FILE, 'a') as jvm_args:
+                    jvm_args.write(value[2:] + '\n')
+            else:
+                print(f'{POM}: JVM option of the compiler arguments dropped: {value[2:]}')
+            args.remove(arg)
+    if not any(isinstance(arg.tag, str) for arg in args):
+        for arg in list(args):
+            args.remove(arg)
+        args.text = None
+
+def basedir_processor_options(args):
+    for arg in args:
+        if not isinstance(arg.tag, str):
+            continue
+        match = re.fullmatch(r'(-A[^=]+=)(.+)', (arg.text or '').strip())
+        if not match or '${' in match.group(2) or os.path.isabs(match.group(2)) or not re.search(r'[/\\.]', match.group(2)):
+            continue
+        if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(POM)), match.group(2))):
+            arg.text = match.group(1) + '${project.basedir}/' + match.group(2)
+            print(f'{POM}: processor option relative to the module directory of the forked compiler: {arg.text}')
 
 def clean_compiler_args(args, level=None):
     """Adapts a compilerArgs list to the ECJ batch compiler, which rejects the javac only options."""
