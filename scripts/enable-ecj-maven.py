@@ -291,6 +291,8 @@ def move_jvm_args(args):
             if JVM_ARGS_FILE and '${' not in value:
                 with open(JVM_ARGS_FILE, 'a') as jvm_args:
                     jvm_args.write(f'{jvm_option}={value[2:]}\n')
+            else:
+                print(f'{POM}: JVM option of the compiler arguments dropped: {jvm_option} {value[2:]}')
             jvm_option = None
             args.remove(arg)
             continue
@@ -301,6 +303,8 @@ def move_jvm_args(args):
             elif JVM_ARGS_FILE and '${' not in value and value[2:].startswith(('--add-opens=', '--add-exports=', '--add-modules=', '--add-reads=')):
                 with open(JVM_ARGS_FILE, 'a') as jvm_args:
                     jvm_args.write(value[2:] + '\n')
+            else:
+                print(f'{POM}: JVM option of the compiler arguments dropped: {value[2:]}')
             args.remove(arg)
     if not any(isinstance(arg.tag, str) for arg in args):
         for arg in list(args):
