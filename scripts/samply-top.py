@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+import argparse
+import collections
+import gzip
+import json
+import pathlib
+
+parser = argparse.ArgumentParser(
+    description='Markdown table of the hottest functions of the samply profiles of each project directory.',
+    usage='samply-top.py <dir of project dirs of *.json.gz profiles> [--top N]')
+parser.add_argument('dir')
+parser.add_argument('--top', type=int, default=15)
+options = parser.parse_args()
+
+
+def normalized_id(debug_id):
+    return debug_id.replace('-', '').upper()[:32]
+
+
+def load_symbols(profile_path):
+    sidecar = profile_path.with_suffix('.syms.json')
+    if not sidecar.is_file():
+        return {}
+    data = json.loads(sidecar.read_text())
+    strings = data.get('string_table', [])
+    libraries = {}
+    for library in data.get('data', []):
+        table = library.get('symbol_table', [])
+        addresses = {rva: strings[table[index]['symbol']] for rva, index in library.get('known_addresses', [])}
+        libraries[(library.get('debug_name'), normalized_id(library.get('debug_id', '')))] = addresses
+        libraries.setdefault((library.get('debug_name'), None), addresses)
+    return libraries
+
+
+def column(table, key, length):
+    values = table.get(key)
+    return values if isinstance(values, list) and len(values) >= length else [None] * length
+
+
+def read_profile(path, self_time, total_time):
+    profile = json.loads(gzip.open(path).read())
+    libs = profile.get('libs', [])
+    symbols = load_symbols(path)
+    shared_strings = profile.get('shared', {}).get('stringArray')
+    cpu = 0.0
+    for thread in profile.get('threads', []):
+        strings = thread.get('stringArray', shared_strings) or []
+        frames, funcs, resources = thread['frameTable'], thread['funcTable'], thread['resourceTable']
+        stacks, samples = thread['stackTable'], thread['samples']
+        frame_func = frames['func']
+        frame_address = column(frames, 'address', len(frame_func))
+        func_name, func_resource = funcs['name'], column(funcs, 'resource', len(funcs['name']))
+        resource_lib = column(resources, 'lib', resources.get('length', 0))
+        names = {}
+
+        def frame_name(frame):
+            if frame in names:
+                return names[frame]
+            func = frame_func[frame]
+            name = strings[func_name[func]] if func_name[func] is not None else '?'
+            resource = func_resource[func]
+            lib = resource_lib[resource] if resource is not None and resource >= 0 else None
+            if lib is not None and 0 <= lib < len(libs):
+                debug_name = libs[lib].get('debugName') or libs[lib].get('name')
+                table = symbols.get((debug_name, normalized_id(libs[lib].get('breakpadId', '')))) \
+                    or symbols.get((debug_name, None)) or {}
+                address = frame_address[frame]
+                if address is not None and address >= 0 and address in table:
+                    name = table[address]
+                elif name.startswith('0x'):
+                    name = f'{debug_name} (no symbol)'
+            names[frame] = name
+            return name
+
+        count = samples['length']
+        stack_column = samples['stack']
+        deltas = column(samples, 'threadCPUDelta', count)
+        weights = column(samples, 'weight', count)
+        for index in range(count):
+            stack = stack_column[index]
+            if stack is None:
+                continue
+            delta = deltas[index]
+            weight = delta if delta is not None else (weights[index] if weights[index] is not None else 1) * 1000
+            if not weight:
+                continue
+            cpu += weight
+            self_time[frame_name(stacks['frame'][stack])] += weight
+            seen = set()
+            while stack is not None:
+                name = frame_name(stacks['frame'][stack])
+                if name not in seen:
+                    seen.add(name)
+                    total_time[name] += weight
+                stack = stacks['prefix'][stack]
+    return cpu
+
+
+def cell(text):
+    text = text if len(text) <= 120 else text[:117] + '...'
+    return text.replace('|', '\\|').replace('`', "'")
+
+
+root = pathlib.Path(options.dir)
+projects = sorted(path for path in root.iterdir() if path.is_dir()) if root.is_dir() else []
+print('### Merapi profiles (samply)')
+print()
+if not any(project.glob('*.json.gz') for project in projects):
+    print('No profile.')
+for project in projects:
+    profiles = sorted(project.glob('*.json.gz'))
+    if not profiles:
+        continue
+    self_time, total_time = collections.Counter(), collections.Counter()
+    cpu, failed = 0.0, 0
+    for path in profiles:
+        try:
+            cpu += read_profile(path, self_time, total_time)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            failed += 1
+            print(f'{path.name}: unreadable profile ({error})')
+    print(f'#### {project.name}: {len(profiles)} profiles, {cpu / 1e6:.2f} s of CPU'
+          + (f', {failed} unreadable' if failed else ''))
+    print()
+    if not cpu:
+        continue
+    print('| Function | Self CPU | Self % | Total % |')
+    print('|---|---:|---:|---:|')
+    for name, value in self_time.most_common(options.top):
+        print(f'| `{cell(name)}` | {value / 1e3:.0f} ms | {100 * value / cpu:.1f} % | {100 * total_time[name] / cpu:.1f} % |')
+    print()

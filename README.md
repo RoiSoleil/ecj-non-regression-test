@@ -75,6 +75,20 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   of its own: the GC figures, the allocated memory and the peak memory are those of the Maven JVM, so they do not
   compare with `javac`, which runs inside it. Merapi is compared with `javac` on the wall, compile and CPU times only
   (`perf-compare.py`, the dashboard).
+* Profiles (input `samply`, default `true`): the JFR equivalent for a native compiler is a sampling profiler.
+  [samply](https://github.com/mstange/samply) (0.13.1, the release binary checked against its SHA-256) records every
+  Merapi process of a merapi build: with `SAMPLY` (the samply binary) and `SAMPLY_DIR`, `run-project.sh` has
+  `merapi-jdk.sh` wrap Merapi in `samply record` (1 kHz, CPU and off-CPU stacks, the symbols resolved at once in a
+  `.syms.json` beside each profile), one `<SAMPLY_DIR>/<project>/merapi-<time>-<pid>.json.gz` per compilation (not for
+  `-version`). samply 0.13.1 exits 0 whatever the exit code of the command on Linux: the wrapper reads the exit code
+  of Merapi from a file of its own, and runs Merapi without samply when samply cannot start (no profile then). The
+  runner needs `kernel.perf_event_paranoid=-1` (`ecj-build.yml` sets it; `run-project.sh` records nothing above 1).
+  The job summary gets the hottest functions of each project (`scripts/samply-top.py`: CPU time of the samples, self
+  and total) and the profiles are the `samply-<group>` artifact (14 days), linked from the project page of the
+  dashboard. To open one: `samply load merapi-....json.gz` (it reads the `.syms.json` beside it), or drop the
+  `.json.gz` on https://profiler.firefox.com (addresses only, no function names: prefer `samply load`). The profiler
+  adds its own overhead to the compile times of the run (sampling, then writing the profile and resolving the symbols
+  when Merapi exits): compare Merapi with `javac` on a run with `samply=false`.
 
 The dashboard shows a Merapi column, and the median ratios of Merapi against `javac`, only for a run that has `merapi`
 results. A run of main with the `merapi` label is published as a partial run: it does not change the trends.

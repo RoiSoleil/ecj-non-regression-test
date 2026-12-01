@@ -302,6 +302,9 @@ def main():
 
     def jfr_artifact(name):
         return artifacts.get(f'jfr-{groups[name]}') if name in groups else artifacts.get(f'jfr-{name}')
+
+    def samply_artifact(name):
+        return artifacts.get(f'samply-{groups[name]}') if name in groups else None
     artifacts = artifact_links(read_jsonl(options.artifacts), options.repo, run_id)
     # a project whose build job was cancelled or crashed has no result at all: the jobs of the run still name it, and it
     # is shown as missing instead of disappearing
@@ -480,7 +483,7 @@ def main():
         summary_projects.append({
             'name': name, 'labels': summary_labels, 'new': len(new), 'fixed': len(fixed), 'regression': regression, 'confirmation': confirmation.get(name, ''), 'cause': cause,
             'inconclusive': inconclusive, 'hint': hint,
-            'tested': tested, 'ratios': project_ratios, 'jfr': jfr_artifact(name),
+            'tested': tested, 'ratios': project_ratios, 'jfr': jfr_artifact(name), 'samply': samply_artifact(name),
             **({'tests': {'verdict': test_verdict, 'reason': test_reason, 'new': len(test_new)}}
                if ran_tests else {}),
             'jobs': {label: link for label in run_labels if (link := job_link(name, label))},
@@ -490,7 +493,8 @@ def main():
             'name': name, 'run': run_id, 'url': definition.get('url', ''), 'ref': definition.get('ref', ''),
             'cmd': definition.get('cmd', ''), 'jdk': definition.get('jdk', ''), 'labels': project_labels,
             'new': new[:MAX_DIFF], 'fixed': fixed[:MAX_DIFF], 'new_count': len(new), 'fixed_count': len(fixed),
-            'regression': regression, 'raw': raw, 'jfr': jfr_artifact(name), 'confirmation': confirmation.get(name, ''),
+            'regression': regression, 'raw': raw, 'jfr': jfr_artifact(name), 'samply': samply_artifact(name),
+            'confirmation': confirmation.get(name, ''),
             'cause': cause, 'inconclusive': inconclusive, 'hint': hint,
             'tests': {'verdict': test_verdict, 'reason': test_reason, 'new': test_new[:MAX_DIFF], 'new_count': len(test_new)},
             'result_artifacts': {label: result_artifact(name, label) for label in run_labels},

@@ -84,7 +84,12 @@ export ECJ_COMPILER_ARGS="$ECJ_ARGS"   # always set: a value left in the environ
 export MERAPI_JAVAC="" MERAPI_INVOCATIONS=""
 if [ "$ECJ_VERSION" = merapi ]; then
   JDK_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(realpath "$(command -v java)")")")}"
-  if ! MERAPI_JAVAC="$(bash "$ROOT/scripts/merapi-jdk.sh" "${MERAPI:-$ROOT/merapi}" "$JDK_HOME" "$DIR.merapi-jdk" 2>>"$LOG")"; then
+  SAMPLY_PREFIX=""
+  if [ -n "${SAMPLY_DIR:-}" ] && [ -n "${SAMPLY:-}" ] && [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le 1 ]; then
+    mkdir -p "$SAMPLY_DIR/$NAME"
+    SAMPLY_PREFIX="$SAMPLY_DIR/$NAME/merapi"
+  fi
+  if ! MERAPI_JAVAC="$(SAMPLY_PREFIX="$SAMPLY_PREFIX" bash "$ROOT/scripts/merapi-jdk.sh" "${MERAPI:-$ROOT/merapi}" "$JDK_HOME" "$DIR.merapi-jdk" 2>>"$LOG")"; then
     echo "merapi missing" > "$ROOT/results/$NAME-$LABEL.status"
     exit 0
   fi
@@ -397,6 +402,10 @@ if [ "$ECJ_VERSION" = merapi ]; then
   MERAPI_SKIPPED="$(grep -c '^merapi skipped ' "$LOG" || true)"
   [ "${MERAPI_SKIPPED:-0}" = 0 ] || echo "== Merapi skipped ${MERAPI_SKIPPED} compile tasks, whose toolchain is another JDK" >>"$LOG"
   sed 's/^/== merapi /' "$MERAPI_INVOCATIONS" >>"$LOG" 2>/dev/null
+  if [ -n "$SAMPLY_PREFIX" ]; then
+    echo "== samply recorded $(find "$SAMPLY_DIR/$NAME" -name '*.json.gz' | wc -l) profiles of Merapi in $SAMPLY_DIR/$NAME" >>"$LOG"
+    rmdir "$SAMPLY_DIR/$NAME" 2>/dev/null
+  fi
   if [ "${MERAPI_RUNS:-0}" = 0 ] && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
     echo "merapi not used" > "$ROOT/results/$NAME-$LABEL.status"
   fi

@@ -551,6 +551,7 @@ async function viewProject(name) {
 			${detail.jdk ? `<span>JDK ${esc(detail.jdk)}</span>` : ''}
 			<span title="${esc(detail.cmd)}"><code>${esc(detail.cmd.length > 90 ? detail.cmd.slice(0, 87) + '…' : detail.cmd)}</code></span>
 			${entry.jfr ? `<span><a href="${esc(entry.jfr)}" target="_blank" rel="noopener">JFR recording (artifact, 14 days)</a></span>` : ''}
+			${entry.samply ? `<span><a href="${esc(entry.samply)}" target="_blank" rel="noopener">Merapi samply profiles (artifact, 14 days)</a></span>` : ''}
 		</div>` : '<p class="muted">The details of the older runs are not kept: summary only.</p>'}
 		${entry.cause ? `<p>javac compiles it, the head ECJ does not. Probable cause: <strong>${esc(entry.cause)}</strong>
 			<span class="muted">(from its compile errors and build log, scripts/causes.py)</span></p>` : ''}
