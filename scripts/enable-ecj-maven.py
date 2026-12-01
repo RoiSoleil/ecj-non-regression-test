@@ -245,12 +245,7 @@ def add_merapi(plugin):
         text(dependency, 'version', MERAPI_MAVEN_VERSION)
         recent_compiler_plugin(plugin)
         settings = (('compilerId', 'merapi'), ('fork', 'false'), ('executable', MERAPI_JAVAC),
-                    ('forceLegacyJavacApi', 'false'))
-        for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
-            for old in config.findall(q('forceJavacCompilerUse')):
-                config.remove(old)
-        if 'maven.compiler.forceJavacCompilerUse' in PROPERTIES:
-            settings += (('forceJavacCompilerUse', 'false'),)
+                    ('forceJavacCompilerUse', 'false'), ('forceLegacyJavacApi', 'false'))
     for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
         if config is not configuration and not any(config.find(q(tag)) is not None for tag, _ in settings):
             continue

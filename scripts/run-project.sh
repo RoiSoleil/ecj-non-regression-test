@@ -347,15 +347,19 @@ measured_build() {
     if [ -e "$SAMPLY_MAVEN.notstarted" ]; then
       echo "== samply could not start the build: built without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"
       profiled=""
-    elif [ -e "$SAMPLY_MAVEN.stopped" ]; then
-      cat "$rd/run.log" >>"$LOG"
+    elif [ -e "$SAMPLY_MAVEN.stopped" ] && [ -z "$NO_REBUILD" ]; then
       echo "== samply stopped during the build: built again without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"
       clean_build
+      rm -f "$rd"/gc-*.log
+      [ -z "$MERAPI_INVOCATIONS" ] || : > "$MERAPI_INVOCATIONS"
       profiled=""
+    elif [ -e "$SAMPLY_MAVEN.stopped" ]; then
+      echo "== samply stopped during the build, which cannot be built again (no_rebuild): no result of the compiler" >>"$LOG"
     fi
     rm -f "$SAMPLY_MAVEN.notstarted" "$SAMPLY_MAVEN.stopped"
   fi
   if [ -z "$profiled" ]; then
+    export MAVEN_OPTS="${MAVEN_OPTS// -XX:+UnlockDiagnosticVMOptions -XX:+DumpPerfMapAtExit/}"
     /usr/bin/time -f '%e %U %S %M' -o "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
     rc=$?
   fi

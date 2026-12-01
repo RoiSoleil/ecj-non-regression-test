@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 SRC="$(realpath "$1")"
-if [ -n "$2" ]; then
+if [ -n "${2:-}" ]; then
   OUT="$(realpath -m "$2")"
   cargo build --release --locked --quiet --manifest-path "$SRC/Cargo.toml" --bin merapi
   mkdir -p "$(dirname "$OUT")"
