@@ -22,7 +22,8 @@ done
     printf '  SAMPLY=%q JAVA_HOME=%q bash %q "$PROFILE" /bin/bash -c '"'"'exec -a javac "$0" "$@"'"'"' %q "$@"\n' "$SAMPLY" "$JDK" "$(dirname "$(realpath "$0")")/samply-record.sh" "$MERAPI"
     echo '  status=$?'
     echo '  [ -s "$PROFILE.log" ] || rm -f "$PROFILE.log"'
-    echo '  [ "$status" = 125 ] || exit "$status"'
+    echo '  [ -e "$PROFILE.notstarted" ] || exit "$status"'
+    echo '  rm -f "$PROFILE.notstarted"'
     echo ';; esac'
   fi
   printf 'JAVA_HOME=%q exec -a javac %q "$@"\n' "$JDK" "$MERAPI"

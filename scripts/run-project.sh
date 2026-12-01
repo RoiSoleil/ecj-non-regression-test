@@ -100,18 +100,21 @@ if [ "$ECJ_VERSION" = merapi ]; then
     echo "== Merapi mode fork: the Maven compiler plugin forks $MERAPI_JAVAC" >>"$LOG"
   else
     MERAPI_MAVEN_JAR="${MERAPI_MAVEN_JAR:-$ROOT/merapi-maven.jar}"
-    if [ ! -f "$MERAPI_MAVEN_JAR" ]; then
-      echo "== no merapi-maven jar at $MERAPI_MAVEN_JAR" >>"$LOG"
-      echo "merapi missing" > "$ROOT/results/$NAME-$LABEL.status"
-      exit 0
-    fi
     MERAPI_MAVEN_DIR="$HOME/.m2/repository/io/github/roisoleil/merapi-maven/$MERAPI_MAVEN_VERSION"
-    mkdir -p "$MERAPI_MAVEN_DIR"
-    cp "$MERAPI_MAVEN_JAR" "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.jar.$$"
-    mv -f "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.jar.$$" "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.jar"
-    echo "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>io.github.roisoleil</groupId><artifactId>merapi-maven</artifactId><version>$MERAPI_MAVEN_VERSION</version></project>" > "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.pom.$$"
-    mv -f "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.pom.$$" "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.pom"
-    echo "== Merapi mode in-process: compilerId merapi of io.github.roisoleil:merapi-maven:$MERAPI_MAVEN_VERSION ($(sha256sum "$MERAPI_MAVEN_JAR" | cut -c1-16)) in the Maven JVM" >>"$LOG"
+    if [ -f "$MERAPI_MAVEN_JAR" ]; then
+      mkdir -p "$MERAPI_MAVEN_DIR"
+      cp "$MERAPI_MAVEN_JAR" "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.jar.$$"
+      mv -f "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.jar.$$" "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.jar"
+      echo "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>io.github.roisoleil</groupId><artifactId>merapi-maven</artifactId><version>$MERAPI_MAVEN_VERSION</version></project>" > "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.pom.$$"
+      mv -f "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.pom.$$" "$MERAPI_MAVEN_DIR/merapi-maven-$MERAPI_MAVEN_VERSION.pom"
+      echo "== Merapi mode in-process: compilerId merapi of io.github.roisoleil:merapi-maven:$MERAPI_MAVEN_VERSION ($(sha256sum "$MERAPI_MAVEN_JAR" | cut -c1-16)) in the Maven JVM" >>"$LOG"
+    else
+      echo "== no merapi-maven jar at $MERAPI_MAVEN_JAR" >>"$LOG"
+      if grep -qE '(^|[ /;&(])mvnw?( |$)' <<<"$CMD"; then
+        echo "merapi missing" > "$ROOT/results/$NAME-$LABEL.status"
+        exit 0
+      fi
+    fi
   fi
 fi
 # projects that ask for a toolchain (HttpComponents wants a JDK 8) get the running JDK
@@ -332,17 +335,23 @@ measured_build() {
   export MAVEN_CONFIG="$MAVEN_ARGS"
   # a build that hangs (HummerRisk waited 3.5 hours for nothing) must not hold the whole job: the longest build, NiFi
   # with javac, takes about 75 minutes. It exits with 124, or 137 when the build ignored SIGTERM and was killed
-  local rc=125
+  local rc=0 profiled=""
   if [ -n "$SAMPLY_MAVEN" ]; then
     /usr/bin/time -f '%e %U %S %M' -o "$rd/time.samply" timeout -k 60 "${BUILD_TIMEOUT:-5400}" \
       env SAMPLY_RATE="${SAMPLY_MAVEN_RATE:-250}" bash "$ROOT/scripts/samply-record.sh" "$SAMPLY_MAVEN" \
       /usr/bin/time -f '%e %U %S %M' -o "$rd/time" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
     rc=$?
+    profiled=1
     [ -f "$rd/time" ] || mv -f "$rd/time.samply" "$rd/time"
     rm -f "$rd/time.samply"
-    [ "$rc" != 125 ] || echo "== samply could not start the build: built without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"
+    [ -z "${SHARED_RUNNER:-}" ] && find /tmp -maxdepth 1 -name 'perf-*.map' -newer "$DIR.attempt-start" -delete 2>/dev/null
+    if [ -e "$SAMPLY_MAVEN.notstarted" ]; then
+      rm -f "$SAMPLY_MAVEN.notstarted"
+      echo "== samply could not start the build: built without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"
+      profiled=""
+    fi
   fi
-  if [ "$rc" = 125 ]; then
+  if [ -z "$profiled" ]; then
     /usr/bin/time -f '%e %U %S %M' -o "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
     rc=$?
   fi
@@ -435,10 +444,10 @@ if [ "$ECJ_VERSION" != javac ] && [ "$ECJ_VERSION" != merapi ] && [ -z "$PATCH" 
 fi
 if [ "$ECJ_VERSION" = merapi ]; then
   MERAPI_FORKED="$(grep -s -c -v -x -e '-version' -e '-fullversion' "$MERAPI_INVOCATIONS" || true)"
-  MERAPI_IN_PROCESS="$(grep -E 'Compiling [0-9]+ source files? with merapi \[' "$LOG" | grep -v -c -E 'with merapi \[forked' || true)"
+  MERAPI_IN_PROCESS="$(grep -s -E 'Compiling [0-9]+ source files? with merapi \[' "$RUNS/1/run.log" | grep -v -c -E 'with merapi \[forked' || true)"
   MERAPI_RUNS=$(( ${MERAPI_FORKED:-0} + ${MERAPI_IN_PROCESS:-0} ))
   echo "== Merapi compiled $MERAPI_RUNS times: ${MERAPI_IN_PROCESS:-0} in the Maven JVM, ${MERAPI_FORKED:-0} in forked processes" >>"$LOG"
-  JAVAC_IN_MERAPI_BUILD="$(grep -c -E 'Compiling [0-9]+ source files? with javac \[' "$LOG" || true)"
+  JAVAC_IN_MERAPI_BUILD="$(grep -s -c -E 'Compiling [0-9]+ source files? with javac \[' "$RUNS/1/run.log" || true)"
   [ "$MERAPI_MODE" = fork ] || [ "${JAVAC_IN_MERAPI_BUILD:-0}" = 0 ] || echo "== ${JAVAC_IN_MERAPI_BUILD} compile tasks used javac instead of Merapi" >>"$LOG"
   MERAPI_SKIPPED="$(grep -c '^merapi skipped ' "$LOG" || true)"
   [ "${MERAPI_SKIPPED:-0}" = 0 ] || echo "== Merapi skipped ${MERAPI_SKIPPED} compile tasks, whose toolchain is another JDK" >>"$LOG"
