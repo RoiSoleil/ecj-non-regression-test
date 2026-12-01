@@ -37,7 +37,8 @@ def column(table, key, length):
     return values if isinstance(values, list) and len(values) >= length else [None] * length
 
 
-def read_profile(path, self_time, total_time):
+def read_profile(path):
+    self_time, total_time = collections.Counter(), collections.Counter()
     profile = json.loads(gzip.open(path).read())
     libs = profile.get('libs', [])
     symbols = load_symbols(path)
@@ -74,15 +75,13 @@ def read_profile(path, self_time, total_time):
 
         count = samples['length']
         stack_column = samples['stack']
-        deltas = column(samples, 'threadCPUDelta', count)
-        weights = column(samples, 'weight', count)
+        deltas = samples.get('threadCPUDelta')
+        if not isinstance(deltas, list) or len(deltas) < count:
+            continue
         for index in range(count):
             stack = stack_column[index]
-            if stack is None:
-                continue
-            delta = deltas[index]
-            weight = delta if delta is not None else (weights[index] if weights[index] is not None else 1) * 1000
-            if not weight:
+            weight = deltas[index]
+            if stack is None or not weight:
                 continue
             cpu += weight
             self_time[frame_name(stacks['frame'][stack])] += weight
@@ -93,7 +92,7 @@ def read_profile(path, self_time, total_time):
                     seen.add(name)
                     total_time[name] += weight
                 stack = stacks['prefix'][stack]
-    return cpu
+    return cpu, self_time, total_time
 
 
 def cell(text):
@@ -105,23 +104,30 @@ root = pathlib.Path(options.dir)
 projects = sorted(path for path in root.iterdir() if path.is_dir()) if root.is_dir() else []
 print('### Merapi profiles (samply)')
 print()
-if not any(project.glob('*.json.gz') for project in projects):
+if not any(next(project.glob('*.json.gz'), None) for project in projects):
     print('No profile.')
 for project in projects:
     profiles = sorted(project.glob('*.json.gz'))
     if not profiles:
         continue
     self_time, total_time = collections.Counter(), collections.Counter()
-    cpu, failed = 0.0, 0
+    cpu, unreadable = 0.0, []
     for path in profiles:
         try:
-            cpu += read_profile(path, self_time, total_time)
-        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
-            failed += 1
-            print(f'{path.name}: unreadable profile ({error})')
+            profile_cpu, profile_self, profile_total = read_profile(path)
+        except Exception as error:
+            unreadable.append(f'{path.name}: unreadable profile ({type(error).__name__}: {error})')
+            continue
+        cpu += profile_cpu
+        self_time.update(profile_self)
+        total_time.update(profile_total)
     print(f'#### {project.name}: {len(profiles)} profiles, {cpu / 1e6:.2f} s of CPU'
-          + (f', {failed} unreadable' if failed else ''))
+          + (f', {len(unreadable)} unreadable' if unreadable else ''))
     print()
+    for line in unreadable:
+        print(f'- {cell(line)}')
+    if unreadable:
+        print()
     if not cpu:
         continue
     print('| Function | Self CPU | Self % | Total % |')

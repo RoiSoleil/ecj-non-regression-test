@@ -473,6 +473,7 @@ async function viewPerf() {
 		<div class="tiles">
 			${RATIO_METRICS.map(k => tile(pct(run.median?.[`head_javac_${k}`]), `Median ${METRICS.find(m => m[0] === k)[1].toLowerCase()}, head ECJ vs javac`, { path: summaryPath, key: `head_javac_${k}` })).join('')}
 			${RATIO_METRICS.filter(k => run.median?.[`merapi_javac_${k}`] != null).map(k => tile(pct(run.median[`merapi_javac_${k}`]), `Median ${METRICS.find(m => m[0] === k)[1].toLowerCase()}, Merapi vs javac`, { path: summaryPath, key: `merapi_javac_${k}` })).join('')}
+			${RATIO_METRICS.filter(k => run.median?.[`merapi_profiled_javac_${k}`] != null).map(k => tile(pct(run.median[`merapi_profiled_javac_${k}`]), `Median ${METRICS.find(m => m[0] === k)[1].toLowerCase()}, Merapi under samply vs javac (includes the profiler overhead)`, { path: summaryPath, key: `merapi_profiled_javac_${k}` })).join('')}
 			${tile(fmt(measured.length, 0), 'Projects measured')}
 		</div>
 		<div class="grid2">
@@ -609,12 +610,15 @@ function projectDiff(run, name, entry, detail) {
 function projectPerf(el, run, name, entry) {
 	const measured = l => entry.labels[l]?.measured;
 	const shown = labelsOf(entry.labels);
-	const merapi = Object.keys(entry.ratios).some(k => k.startsWith('merapi_javac_'));
-	el.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Metric</th>${shown.map(l => `<th class="num">${LABEL_NAMES[l]}</th>`).join('')}<th class="num">Head vs javac</th>${merapi ? '<th class="num">Merapi vs javac</th>' : ''}</tr></thead>
+	const profiled = Object.keys(entry.ratios).some(k => k.startsWith('merapi_profiled_javac_'));
+	const merapiKey = profiled ? 'merapi_profiled_javac' : 'merapi_javac';
+	const merapi = profiled || Object.keys(entry.ratios).some(k => k.startsWith('merapi_javac_'));
+	el.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Metric</th>${shown.map(l => `<th class="num">${LABEL_NAMES[l]}</th>`).join('')}<th class="num">Head vs javac</th>${merapi ? `<th class="num">${profiled ? 'Merapi under samply vs javac' : 'Merapi vs javac'}</th>` : ''}</tr></thead>
 		<tbody>${METRICS.map(([key, title, unit]) => `<tr><td>${title}</td>${shown.map(l => {
 			const v = entry.labels[l]?.metrics?.[key];
 			return `<td class="num">${v == null ? '' : rawButton(`${fmt(v)} ${unit}`, rawPath(run, name, l, 'metrics'), { key, small: true, fallback: entry.artifacts?.[l] })}</td>`;
-		}).join('')}<td class="num">${entry.ratios[`head_javac_${key}`] != null ? ratioCell(run, entry, key) : ''}</td>${merapi ? `<td class="num">${entry.ratios[`merapi_javac_${key}`] != null ? pct(entry.ratios[`merapi_javac_${key}`]) : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+		}).join('')}<td class="num">${entry.ratios[`head_javac_${key}`] != null ? ratioCell(run, entry, key) : ''}</td>${merapi ? `<td class="num">${entry.ratios[`${merapiKey}_${key}`] != null ? pct(entry.ratios[`${merapiKey}_${key}`]) : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+		${profiled ? '<p class="muted">Merapi ran under samply in this run: its times include the overhead of the profiler.</p>' : ''}
 		<p class="muted">${shown.filter(l => entry.labels[l] && !measured(l)).map(l => LABEL_NAMES[l]).join(', ') ? `Not measured (so not compared): ${shown.filter(l => entry.labels[l] && !measured(l)).map(l => LABEL_NAMES[l]).join(', ')}.` : ''}</p>
 		<div class="card"><div class="chart" id="perf-bars"></div></div>`;
 	const keys = ['wall_s', 'compile_s', 'cpu_s', 'gc_cpu_s'];

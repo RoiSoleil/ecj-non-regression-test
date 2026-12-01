@@ -85,7 +85,7 @@ export MERAPI_JAVAC="" MERAPI_INVOCATIONS=""
 if [ "$ECJ_VERSION" = merapi ]; then
   JDK_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(realpath "$(command -v java)")")")}"
   SAMPLY_PREFIX=""
-  if [ -n "${SAMPLY_DIR:-}" ] && [ -n "${SAMPLY:-}" ] && [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le 1 ]; then
+  if [ -n "${SAMPLY_DIR:-}" ] && [ -n "${SAMPLY:-}" ] && [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le -1 ]; then
     mkdir -p "$SAMPLY_DIR/$NAME"
     SAMPLY_PREFIX="$SAMPLY_DIR/$NAME/merapi"
   fi
@@ -403,7 +403,14 @@ if [ "$ECJ_VERSION" = merapi ]; then
   [ "${MERAPI_SKIPPED:-0}" = 0 ] || echo "== Merapi skipped ${MERAPI_SKIPPED} compile tasks, whose toolchain is another JDK" >>"$LOG"
   sed 's/^/== merapi /' "$MERAPI_INVOCATIONS" >>"$LOG" 2>/dev/null
   if [ -n "$SAMPLY_PREFIX" ]; then
-    echo "== samply recorded $(find "$SAMPLY_DIR/$NAME" -name '*.json.gz' | wc -l) profiles of Merapi in $SAMPLY_DIR/$NAME" >>"$LOG"
+    SAMPLY_PROFILES="$(find "$SAMPLY_DIR/$NAME" -name '*.json.gz' | wc -l)"
+    echo "== samply recorded $SAMPLY_PROFILES profiles of Merapi in $SAMPLY_DIR/$NAME" >>"$LOG"
+    [ "$SAMPLY_PROFILES" = 0 ] || PROFILER=samply
+    for samply_log in "$SAMPLY_DIR/$NAME"/*.log; do
+      [ -f "$samply_log" ] || continue
+      sed "s#^#== samply $(basename "$samply_log" .json.gz.log): #" "$samply_log" >>"$LOG"
+      rm -f "$samply_log"
+    done
     rmdir "$SAMPLY_DIR/$NAME" 2>/dev/null
   fi
   if [ "${MERAPI_RUNS:-0}" = 0 ] && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
@@ -425,7 +432,7 @@ else
     awk -v d="$DIR/" '/^[0-9]+\. ERROR in /{sub(d,""); f=$4; l=$7; sub(/\)/,"",l); getline; getline; getline; print f ":" l " " $0}' "$LOG"
   } | sort -u > "$ROOT/results/$NAME-$LABEL.errors"
 fi
-python3 "$ROOT/scripts/metrics.py" 0 0 "$RUNS"/* > "$ROOT/results/$NAME-$LABEL.metrics" 2>>"$LOG" || true
+PROFILER="${PROFILER:-}" python3 "$ROOT/scripts/metrics.py" 0 0 "$RUNS"/* > "$ROOT/results/$NAME-$LABEL.metrics" 2>>"$LOG" || true
 
 # The class files, when the run compares those of the baseline and head builds (bytecode input of the workflow): one line
 # per class file compiled from Java sources, "<path relative to the build directory> <the first 16 hex digits of its

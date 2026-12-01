@@ -73,16 +73,24 @@ for name in sorted({p.name.rsplit('-', 1)[0] for p in results.glob(f'*-{javac}.m
     r = {k: ratio(j, e, k) for k, *_ in METRICS if j.get(k) is not None and e.get(k) is not None}
     # the speed of the compiler itself when it was measured (the compiler plugin alone), else the whole build
     score = 'compile_s' if 'compile_s' in r and j['compile_s'] > 0 and e['compile_s'] > 0 else 'wall_s'
-    rows.append({'name': name, 'j': j, 'e': e, 'r': r, 'score': score})
+    rows.append({'name': f"{name} (profiled: {e['profiler']})" if e.get('profiler') else name, 'j': j, 'e': e, 'r': r,
+                 'score': score})
+profiled = [row for row in rows if row['e'].get('profiler')]
+overall = [row for row in rows if not row['e'].get('profiler')] or rows
+PROFILED_NOTE = (f'{len(profiled)} of the {len(rows)} {NAME} builds ran under a profiler (marked profiled): their times '
+                 f'include its overhead, they are slower than {NAME} alone. '
+                 + ('The counts and overall figures leave them out.' if len(overall) < len(rows) else
+                    'The counts and overall figures are those of profiled builds.')) if profiled else ''
 rows.sort(key=lambda row: row['r'][row['score']])
 
 wins = {'javac': 0, 'ECJ': 0, 'tie': 0}
 for row in rows:
     row['winner'] = verdict(row['j'], row['e'], row['score'])
-    wins[row['winner']] += 1
+    if row in overall:
+        wins[row['winner']] += 1
 geo = {}
 for k, *_ in METRICS:
-    values = [row['r'][k] for row in rows if k in row['r']]
+    values = [row['r'][k] for row in overall if k in row['r']]
     if values:
         geo[k] = math.exp(sum(math.log(max(v, 1e-6)) for v in values) / len(values))
 shown = [m for m in METRICS if m[0] in geo]
@@ -109,6 +117,8 @@ def classes(row):
 
 ICON = {'javac': '🟦 javac', 'ECJ': f'🟧 {NAME}', 'tie': '⚪ tie'}
 print(f'## Performance: javac against {NAME} `{ecj}`\n')
+if PROFILED_NOTE:
+    print(f'⚠️ {PROFILED_NOTE}\n')
 if rows:
     print(f"**{len(rows)} projects compared** · 🟦 javac faster: **{wins['javac']}** · 🟧 {NAME} faster: **{wins['ECJ']}** · "
           f"⚪ tie (±{TIE:.0%}): **{wins['tie']}**  ")
@@ -230,6 +240,7 @@ tbody th {{ font-weight:600; }}
 <h2>All metrics (javac / {NAME}, the better one underlined; lower is better)</h2>
 <div class="card scroll"><table><thead><tr><th>Project</th><th>Fastest</th><th>Time of</th><th>Warm-up</th><th>Runs</th>{head_cells}<th>Classes</th></tr></thead><tbody>{body}</tbody></table></div>
 {skipped_note}
+{f'<p class="note">⚠️ {html.escape(PROFILED_NOTE)}</p>' if PROFILED_NOTE else ''}
 <p class="note">Warm-up: <em>yes</em> for the results of the older runs, measured offline after a first build that downloaded the dependencies;
 <em>no</em> means one build, whose time includes the downloads that are not cached.</p>
 <p class="note">Runs: javac / {NAME} builds measured. The builds run with

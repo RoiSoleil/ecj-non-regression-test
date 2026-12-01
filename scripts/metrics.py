@@ -89,6 +89,6 @@ median = dict(runs[len(runs) // 2])
 # single_build: one online build, no warm-up build (the results of the older runs do not have the field)
 # shared_runner: built next to another build (the baseline), no performance measure
 median.update({'warmup': warmed, 'offline': offline, 'single_build': not warmed, 'runs': len(runs),
-               'shared_runner': bool(os.environ.get('SHARED_RUNNER')),
+               'shared_runner': bool(os.environ.get('SHARED_RUNNER')), 'profiler': os.environ.get('PROFILER', ''),
                'wall_min_s': runs[0]['wall_s'], 'wall_max_s': runs[-1]['wall_s']})
 print(json.dumps(median))

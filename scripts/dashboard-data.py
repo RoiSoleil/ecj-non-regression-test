@@ -304,7 +304,11 @@ def main():
         return artifacts.get(f'jfr-{groups[name]}') if name in groups else artifacts.get(f'jfr-{name}')
 
     def samply_artifact(name):
-        return artifacts.get(f'samply-{groups[name]}') if name in groups else None
+        try:
+            recorded = json.loads(read_text(results / f'{name}-merapi.metrics') or '{}').get('profiler') == 'samply'
+        except ValueError:
+            recorded = False
+        return artifacts.get(f'samply-{groups[name]}') if recorded and name in groups else None
     artifacts = artifact_links(read_jsonl(options.artifacts), options.repo, run_id)
     # a project whose build job was cancelled or crashed has no result at all: the jobs of the run still name it, and it
     # is shown as missing instead of disappearing
@@ -335,6 +339,7 @@ def main():
     families = {}  # family -> {label: count, projects: {label: set}}
     ratios = {'wall_s': [], 'compile_s': [], 'cpu_s': [], 'rss_mb': [], 'alloc_mb': []}
     merapi_ratios = {key: [] for key in ('wall_s', 'compile_s', 'cpu_s')}
+    merapi_profiled_ratios = {key: [] for key in merapi_ratios}
     head_vs_base = []
     totals = {label: {'success': 0, 'failed': 0, 'other': 0, 'inconclusive': 0, 'missing': 0, 'errors': 0} for label in run_labels}
     regressions = fixes = inconclusive_count = 0
@@ -425,6 +430,7 @@ def main():
                 **({'inconclusive': DOWNLOAD_FAILED} if status == DOWNLOAD_FAILED and label != 'javac' else {}),
                 **({'hint': hint} if hint and label != 'javac' and status == 'build failed' else {}),
                 'metrics': {key: metrics[key] for key in METRICS if key in metrics},
+                **({'profiler': metrics['profiler']} if metrics.get('profiler') else {}),
                 # since the warm-up build is gone every build is measured (its wall time may include downloads); the
                 # older results were only measured after a warm-up build, offline
                 'measured': not metrics.get('shared_runner') and bool(metrics.get('single_build') or (metrics.get('warmup') and metrics.get('offline'))),
@@ -470,11 +476,13 @@ def main():
                     ratios[key].append(value)
         merapi_metrics = perf('merapi')
         if javac_metrics and merapi_metrics:
-            for key in merapi_ratios:
+            profiled = bool(summary_labels['merapi'].get('profiler'))
+            prefix, values = ('merapi_profiled', merapi_profiled_ratios) if profiled else ('merapi', merapi_ratios)
+            for key in values:
                 value = ratio(merapi_metrics.get(key), javac_metrics.get(key))
-                project_ratios[f'merapi_javac_{key}'] = value
+                project_ratios[f'{prefix}_javac_{key}'] = value
                 if value is not None:
-                    merapi_ratios[key].append(value)
+                    values[key].append(value)
         if base_metrics and head_metrics:
             value = ratio(head_metrics.get('wall_s'), base_metrics.get('wall_s'))
             project_ratios['head_baseline_wall_s'] = value
@@ -519,6 +527,9 @@ def main():
     run['median']['head_baseline_wall_s'] = median(head_vs_base)
     if any(merapi_ratios.values()):
         run['median'].update({f'merapi_javac_{key}': median(values) for key, values in merapi_ratios.items()})
+    if any(merapi_profiled_ratios.values()):
+        run['median'].update({f'merapi_profiled_javac_{key}': median(values)
+                              for key, values in merapi_profiled_ratios.items()})
     write_json(run_dir / 'summary.json', {'run': run, 'projects': summary_projects, 'families': family_list})
 
     # the list of runs, newest first
