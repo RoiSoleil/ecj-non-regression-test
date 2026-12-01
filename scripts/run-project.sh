@@ -344,17 +344,22 @@ measured_build() {
     profiled=1
     [ -f "$rd/time" ] || mv -f "$rd/time.samply" "$rd/time"
     rm -f "$rd/time.samply"
-    [ -z "${SHARED_RUNNER:-}" ] && find /tmp -maxdepth 1 -name 'perf-*.map' -newer "$DIR.attempt-start" -delete 2>/dev/null
     if [ -e "$SAMPLY_MAVEN.notstarted" ]; then
-      rm -f "$SAMPLY_MAVEN.notstarted"
       echo "== samply could not start the build: built without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"
       profiled=""
+    elif [ -e "$SAMPLY_MAVEN.stopped" ]; then
+      cat "$rd/run.log" >>"$LOG"
+      echo "== samply stopped during the build: built again without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"
+      clean_build
+      profiled=""
     fi
+    rm -f "$SAMPLY_MAVEN.notstarted" "$SAMPLY_MAVEN.stopped"
   fi
   if [ -z "$profiled" ]; then
     /usr/bin/time -f '%e %U %S %M' -o "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
     rc=$?
   fi
+  [ -z "$SAMPLY_MAVEN" ] || [ -n "${SHARED_RUNNER:-}" ] || find /tmp -maxdepth 1 -name 'perf-*.map' -newer "$DIR.attempt-start" -delete 2>/dev/null
   cat "$rd/run.log" >>"$LOG"
   # the work done: number and size of the class files (ECJ does not print the number of source files it compiles)
   find . "${CLASS_FILES[@]}" -printf '%s\n' \
@@ -375,6 +380,7 @@ for attempt in 1 2 3; do
   MIRROR_ARGS="$REPO_ARGS"
   echo "== build, attempt $attempt (Google mirror, then Maven Central)" >>"$LOG"
   touch "$DIR.attempt-start"
+  [ -z "$MERAPI_INVOCATIONS" ] || : > "$MERAPI_INVOCATIONS"
   measured_build 1
   STATUS=$?
   if [ "$STATUS" != 0 ] && [ "$attempt" -lt 3 ] && [ -z "$NO_REBUILD" ] && [ -f "$GRADLE_MIRROR_SCRIPT" ] \

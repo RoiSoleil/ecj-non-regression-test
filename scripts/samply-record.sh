@@ -7,12 +7,12 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 TAG="samply-record-$$-$RANDOM$RANDOM"
 mkfifo "$WORK/status"
-rm -f "$PROFILE" "${PROFILE%.gz}.syms.json" "$PROFILE.log" "$PROFILE.notstarted"
+rm -f "$PROFILE" "${PROFILE%.gz}.syms.json" "$PROFILE.log" "$PROFILE.notstarted" "$PROFILE.stopped"
 
 exec 5<&0 7>&1 8>&2
 "$SAMPLY" record --save-only --no-open --unstable-presymbolicate --rate "${SAMPLY_RATE:-1000}" -o "$PROFILE" -- \
   /usr/bin/env SAMPLY_RECORD_TAG="$TAG" /bin/bash -c 'work="$1"; shift; : > "$work/started"; "$@" 1>&7 2>&8 7>&- 8>&-; echo $? > "$work/status"' \
-  _ "$WORK" "$@" <&5 >> "$PROFILE.log" 2>&1 &
+  _ "$WORK" "$@" <&5 5<&- >> "$PROFILE.log" 2>&1 &
 SAMPLY_PID=$!
 exec 5<&- 7>&- 8>&-
 exec 6<>"$WORK/status"
@@ -61,6 +61,7 @@ fi
 rm -f "$PROFILE" "${PROFILE%.gz}.syms.json"
 if [ -e "$WORK/started" ]; then
   echo "error: samply stopped before the command ended (see $PROFILE.log)" >&2
+  : > "$PROFILE.stopped"
   exit 3
 fi
 : > "$PROFILE.notstarted"

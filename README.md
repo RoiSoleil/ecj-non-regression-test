@@ -53,7 +53,7 @@ fail with "... is not implemented yet" errors, so the label is off by default an
 (see [Run it](#run-it)).
 
 * `scripts/build-merapi.sh <merapi checkout> <output> [<jar>]` builds Merapi (`cargo build --release`) and copies the
-  binary to `<output>`; with `<jar>`, it also builds `libmerapi_jni.so` (`--profile release-jni`) and
+  binary to `<output>` (unless `<output>` is empty); with `<jar>`, it also builds `libmerapi_jni.so` (`--profile release-jni`) and
   `java/merapi-maven` with it (`-Dmerapi.natives`), and copies the jar to `<jar>`.
 * Input `merapi_mode` of the workflow (`MERAPI_MODE` of `run-project.sh`): `in-process` (default) or `fork`. In
   process, `run-project.sh` copies the jar of `MERAPI_MAVEN_JAR` (default: `merapi-maven.jar` at the root of this
@@ -103,10 +103,10 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   command from a pipe of its own. samply only writes the profile once every process that the command started has
   exited: the processes that the command leaves behind (a daemon) are killed 10 seconds after it ended
   (`SAMPLY_LINGER`), and samply 900 seconds after (`SAMPLY_TIMEOUT`, the profile is then lost), so that samply cannot
-  hang a build. When samply cannot start, Merapi runs
-  without it (no profile); when samply stops after Merapi started, the compilation fails (exit code 3) rather than
-  running twice. The runner needs `kernel.perf_event_paranoid=-1` (`ecj-build.yml` sets it; `run-project.sh` records
-  nothing otherwise). The job summary gets the hottest functions of each project (`scripts/samply-top.py`: CPU time of
+  hang a build. When samply cannot start, Merapi or the build runs without it (no profile); when samply stops after
+  a forked Merapi started, the compilation fails (exit code 3) rather than running twice, and an in-process Maven
+  build is built again without profile. The runner needs `kernel.perf_event_paranoid=-1` (`ecj-build.yml` sets it;
+  `run-project.sh` records nothing otherwise). The job summary gets the hottest functions of each project (`scripts/samply-top.py`: CPU time of
   the samples, self and total) and the profiles are the `samply-<group>` artifact (14 days) of the job, which the
   project page of the dashboard links when the project recorded profiles. To open one: `samply load
   merapi-....json.gz` (it reads the `.syms.json` beside it), or drop the `.json.gz` on https://profiler.firefox.com
