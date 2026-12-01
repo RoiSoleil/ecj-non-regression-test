@@ -59,11 +59,15 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   process, `run-project.sh` copies the jar of `MERAPI_MAVEN_JAR` (default: `merapi-maven.jar` at the root of this
   repository) into the local Maven repository as `io.github.roisoleil:merapi-maven:HARNESS-SNAPSHOT`, adds
   `--enable-native-access=ALL-UNNAMED` to `MAVEN_OPTS`, and `enable-ecj-maven.py` sets on every
-  `maven-compiler-plugin` `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
+  `maven-compiler-plugin` of the `pom*.xml` files (also the parents and modules of other names: Jasperreports's
+  `core/pom-common.xml`) `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
   `forceLegacyJavacApi` to `false` (a deprecation warning of the plugin, but an inherited `true` would run the
-  `javac` of the JDK), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.13.0
-  when the plugin is older. The `-J` options of `compilerArgs`, which `plexus-compiler-javac` ignores in process, go
-  to `MAVEN_OPTS` as for ECJ (the `--add-exports`/`--add-opens` of Error Prone: Guava). `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork
+  `javac` of the JDK), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.16.0
+  when the plugin is older than 3.13.0, after the properties of the pom (3.13.0 patches the `module-info.class` with
+  an ASM that fails on Java 25 class files: Slf4j, Oshi). The `-J` options of `compilerArgs`, which `plexus-compiler-javac` ignores in process, go
+  to `MAVEN_OPTS` as for ECJ (the `--add-exports`/`--add-opens` of Error Prone: Guava; of processors: Immutables).
+  When the project forks the compiler, which then runs in the module directory, the `-A` values that are paths
+  relative to it get `${project.basedir}/` (Jasperreports). `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork
   the `javac` of the JDK. The log counts the compilations (`== Merapi compiled N times: N in the Maven JVM, N in forked
   processes`, from the `Compiling ... with merapi [...]` lines of the plugin) and the compile tasks that still used
   `javac`. `fork` is the former mode, for the coverage of the command line: `<compilerId>javac</compilerId>`,

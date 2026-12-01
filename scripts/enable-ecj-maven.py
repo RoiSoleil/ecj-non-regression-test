@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 POM, ECJ_VERSION = sys.argv[1], sys.argv[2]
 PLEXUS_ECLIPSE = "2.15.0"
 COMPILER_PLUGIN = "3.13.0"
+MERAPI_COMPILER_PLUGIN = "3.16.0"
 MERAPI = ECJ_VERSION == 'merapi'
 MERAPI_JAVAC = os.environ.get('MERAPI_JAVAC', '')
 if MERAPI and not MERAPI_JAVAC:
@@ -222,12 +223,14 @@ def add_ecj(plugin):
     if ECJ_ARGS and plugin not in MANAGED:
         add_ecj_args(plugin, configuration)
 
-def recent_compiler_plugin(plugin):
+def recent_compiler_plugin(plugin, recent=COMPILER_PLUGIN, resolved=False):
     version = plugin.find(q('version'))
     if version is None:
-        text(plugin, 'version', COMPILER_PLUGIN)
-    elif version.text and (version.text.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', version.text)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
-        version.text = COMPILER_PLUGIN
+        text(plugin, 'version', recent)
+        return
+    value = resolve((version.text or '').strip()) if resolved else version.text
+    if value and (value.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
+        version.text = recent
 
 def add_merapi(plugin):
     configuration = child(plugin, 'configuration')
@@ -243,12 +246,15 @@ def add_merapi(plugin):
         text(dependency, 'groupId', 'io.github.roisoleil')
         text(dependency, 'artifactId', 'merapi-maven')
         text(dependency, 'version', MERAPI_MAVEN_VERSION)
-        recent_compiler_plugin(plugin)
+        recent_compiler_plugin(plugin, MERAPI_COMPILER_PLUGIN, resolved=True)
         settings = (('compilerId', 'merapi'), ('fork', 'false'), ('executable', MERAPI_JAVAC),
                     ('forceJavacCompilerUse', 'false'), ('forceLegacyJavacApi', 'false'))
     if not MERAPI_FORK:
+        forked = any(resolve((fork.text or '').strip()) == 'true' for fork in plugin.iter(q('fork')))
         for args in plugin.iter(q('compilerArgs')):
             move_jvm_args(args)
+            if forked:
+                basedir_processor_options(args)
     for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
         if config is not configuration and not any(config.find(q(tag)) is not None for tag, _ in settings):
             continue
@@ -310,6 +316,18 @@ def move_jvm_args(args):
         for arg in list(args):
             args.remove(arg)
         args.text = None
+
+def basedir_processor_options(args):
+    """A forked compiler runs in the module directory: the -A paths relative to it get ${project.basedir} in process."""
+    for arg in args:
+        if not isinstance(arg.tag, str):
+            continue
+        match = re.fullmatch(r'(-A[^=]+=)(.+)', (arg.text or '').strip())
+        if not match or '${' in match.group(2) or os.path.isabs(match.group(2)):
+            continue
+        if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(POM)), match.group(2))):
+            arg.text = match.group(1) + '${project.basedir}/' + match.group(2)
+            print(f'{POM}: processor option relative to the module directory of the forked compiler: {arg.text}')
 
 def clean_compiler_args(args, level=None):
     """Adapts a compilerArgs list to the ECJ batch compiler, which rejects the javac only options."""

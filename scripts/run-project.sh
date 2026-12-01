@@ -210,7 +210,7 @@ export ECJ_JVM_ARGS_FILE="$DIR.jvm-args"
 rm -f "$ECJ_JVM_ARGS_FILE" "$DIR.effective-pom.xml"
 export ECJ_EFFECTIVE_POM=""
 if [ "$ECJ_VERSION" = merapi ]; then
-  find . -name pom.xml -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
+  find . -name 'pom*.xml' -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
     python3 "$ROOT/scripts/enable-ecj-maven.py" "$pom" merapi >>"$LOG" 2>&1
   done
   if [ -n "$(find . -maxdepth 1 \( -name 'build.gradle*' -o -name 'settings.gradle*' \) -print -quit)" ]; then
