@@ -126,7 +126,7 @@ jobs:
         run: |
           D="$RUNNER_TEMP/samply"
           mkdir -p "$D"
-          curl -fsSL --retry 3 -o "$D/samply.tar.xz" "https://github.com/mstange/samply/releases/download/samply-v$SAMPLY_VERSION/samply-x86_64-unknown-linux-gnu.tar.xz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$D/samply.tar.xz" "https://github.com/mstange/samply/releases/download/samply-v$SAMPLY_VERSION/samply-x86_64-unknown-linux-gnu.tar.xz"
           echo "$SAMPLY_SHA256  $D/samply.tar.xz" | sha256sum -c -
           tar -xJf "$D/samply.tar.xz" -C "$D" --strip-components=1
           sudo sysctl -w kernel.perf_event_paranoid=-1
