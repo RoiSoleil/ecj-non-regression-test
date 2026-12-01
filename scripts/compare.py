@@ -108,7 +108,7 @@ def verdict(directory, name):
 names = sorted({path.name[:-len(f'-{label}.status')] for label in (baseline, head)
                 for path in results.glob(f'*-{label}.status')}) if any(results.glob(f'*-{head}.status')) else []
 def lost(result):
-    return result[0] not in BUILT or result[1] not in BUILT
+    return result[0] not in TESTED or result[1] not in TESTED
 
 
 if options.suspects:
@@ -169,6 +169,8 @@ for name in names:
         if not regression and not issue:
             confirmation[name] = 'baseline crashed'
     suspect = [label for label, status in ((baseline, status_base), (head, status_head)) if status == NO_CLASSES]
+    suspect += [f'{label} in the first build' for label, status in ((baseline, first[0]), (head, first[1]))
+                if current is not first and status == NO_CLASSES and label not in suspect]
     if suspect:
         no_class_projects.append(name)
     mark = ('❌' if regression else f'⚠️ [known]({issue})' if issue else '⚠️ not reproduced' if name in not_reproduced

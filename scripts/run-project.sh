@@ -209,7 +209,6 @@ export ECJ_LOMBOK="${CP_AGENT:+1}"
 export ECJ_JVM_ARGS_FILE="$DIR.jvm-args"
 rm -f "$ECJ_JVM_ARGS_FILE" "$DIR.effective-pom.xml" "$DIR.effective-pom-javac.xml"
 export ECJ_EFFECTIVE_POM=""
-JAVAC_NOT_USED=""
 effective_pom() {
   local effective_args rc=0
   effective_args=$(grep -oE '(^| )(-(P|D)[^ ]+|(-f|--file) [^ ]+)' <<<"$CMD" | tr '\n' ' ')
@@ -220,6 +219,9 @@ effective_pom() {
   return $rc
 }
 if [ "$ECJ_VERSION" = merapi ]; then
+  if [ -f pom.xml ] && effective_pom "$DIR.effective-pom.xml"; then
+    ECJ_EFFECTIVE_POM="$DIR.effective-pom.xml"
+  fi
   find . -name 'pom*.xml' -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
     python3 "$ROOT/scripts/enable-ecj-maven.py" "$pom" merapi >>"$LOG" 2>&1
   done
@@ -245,8 +247,8 @@ elif [ "$ECJ_VERSION" = javac ]; then
   done
   if [ -n "$ECJ_EFFECTIVE_POM" ] && [ -n "$(python3 "$ROOT/scripts/enable-ecj-maven.py" "$ECJ_EFFECTIVE_POM" ecj-modules 2>>"$LOG")" ] \
       && effective_pom "$DIR.effective-pom-javac.xml"; then
-    JAVAC_NOT_USED="$(python3 "$ROOT/scripts/enable-ecj-maven.py" "$DIR.effective-pom-javac.xml" ecj-modules 2>>"$LOG" | tr '\n' ' ')"
-    [ -z "$JAVAC_NOT_USED" ] || echo "== the effective pom still compiles with ECJ: $JAVAC_NOT_USED" >>"$LOG"
+    STILL_ECJ="$(python3 "$ROOT/scripts/enable-ecj-maven.py" "$DIR.effective-pom-javac.xml" ecj-modules 2>>"$LOG" | tr '\n' ' ')"
+    [ -z "$STILL_ECJ" ] || echo "== the effective pom still compiles with ECJ after the rewrite: $STILL_ECJ" >>"$LOG"
   fi
 elif ! { [ -n "$PATCH" ] && [ -f "$ROOT/patches/$PATCH" ]; } && [ -f pom.xml ]; then
   if effective_pom "$DIR.effective-pom.xml"; then
@@ -481,7 +483,7 @@ if [ "$ECJ_VERSION" != javac ] && [ "$ECJ_VERSION" != merapi ] && [ -z "$PATCH" 
     && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
   echo "ecj not used" > "$ROOT/results/$NAME-$LABEL.status"
 fi
-if [ "$ECJ_VERSION" = javac ] && [ -f "$DIR/${SUBDIR:-.}/pom.xml" ] && { [ -n "$JAVAC_NOT_USED" ] || grep -q "Compiling with eclipse" "$LOG"; } \
+if [ "$ECJ_VERSION" = javac ] && [ -f "$DIR/${SUBDIR:-.}/pom.xml" ] && grep -q "Compiling with eclipse" "$LOG" \
     && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
   echo "javac not used" > "$ROOT/results/$NAME-$LABEL.status"
 fi

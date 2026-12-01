@@ -35,9 +35,9 @@ ECJ dependencies (`ecj`, `plexus-compiler-eclipse`, a pinned `plexus-compiler-ap
 plugin with `javac` and `failOnWarning` false, for its executions too. When the effective pom fails, `failOnWarning`
 is turned off in every compiler plugin of a build whose poms give `eclipse` (or a property) as `compilerId`. The other
 poms only lose the ECJ only arguments, which `javac` would reject anyway, so that the label measures `javac`. A `javac`
-build whose effective pom, computed again after the rewrite, still compiles with ECJ (a remote parent), or that says
-`Compiling with eclipse` (maven-compiler-plugin 3.11.0 and later only: the older ones do not name the compiler), is
-reported as `javac not used`. The `merapi` label drops the same ECJ only arguments. The incremental builds of
+build that says `Compiling with eclipse` is reported as `javac not used` (maven-compiler-plugin 3.11.0 and later only:
+the older ones do not name the compiler); when the effective pom, computed again after the rewrite, still compiles
+with ECJ (a remote parent), the log says so (`== the effective pom still compiles with ECJ after the rewrite`). The `merapi` label drops the same ECJ only arguments. The incremental builds of
 gitflow-incremental-builder are off for every label (`-Dgib.disable=true` since its version 3.12, `-Dgib.enabled=false` before): it found no change and compiled nothing
 (TestcontainersSpringBoot). A successful build that produced no class file is flagged `suspect: no classes` in the
 status table, the comparison of the ECJ builds (new compile errors are still a regression; a head build that compiled
@@ -83,9 +83,10 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   `core/pom-common.xml`) `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
   `forceLegacyJavacApi` to `false` (a deprecation warning of the plugin, but an inherited `true` would run the
   `javac` of the JDK), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.16.0
-  when the plugin is older than 3.11.0, after the properties of the pom, or has no version or one that they do not
-  give (3.16.0 rather than 3.13.0, which patches the `module-info.class` with an ASM that fails on Java 25 class files:
-  Slf4j, Oshi). `merapi-maven` needs `InProcessCompiler` and `JavaxToolsCompiler.newJavaCompiler()` of
+  when the plugin is older than 3.11.0, after the properties of the pom or, when it has no version or one that they do
+  not give, after the effective pom (`help:effective-pom`, computed for this label too; 3.16.0 when it is unknown) (3.16.0 rather than 3.13.0, which patches the `module-info.class` with an ASM that fails on Java 25 class files:
+  Slf4j, Oshi). Checked with 3.11.0 and 3.12.1: the native library of Merapi is loaded (and `forceLegacyJavacApi`, which
+  these versions do not know, only gives a warning). `merapi-maven` needs `InProcessCompiler` and `JavaxToolsCompiler.newJavaCompiler()` of
   `plexus-compiler-javac` 2.8.7 (plugin 3.9.0; 3.8.1 says `No such compiler 'merapi'`), and the log counts the
   compilations with the `Compiling N source files with merapi [...]` lines, which the plugin prints since 3.11.0
   (MCOMPILER-516; 3.10.1 prints `Compiling N source files to ...`). A newer plugin does not compile like the project's

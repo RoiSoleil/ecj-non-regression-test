@@ -45,7 +45,7 @@ def effective_ecj(candidate):
             if ((execution.findtext(f"{eq('configuration')}/{eq('compilerId')}") or '').strip() or compiler) in ECJ_COMPILERS:
                 ecj = True
                 executions.append((execution.findtext(eq('id')) or '').strip())
-    return ecj, executions, in_build
+    return ecj and in_build, executions if in_build else [], in_build
 
 if ECJ_VERSION == 'ecj-modules':
     try:
@@ -54,7 +54,9 @@ if ECJ_VERSION == 'ecj-modules':
         sys.exit(f'{POM}: {error}')
     for candidate in effective_root.iter():
         if isinstance(candidate.tag, str) and candidate.tag.rpartition('}')[2] == 'project' and effective_ecj(candidate)[0]:
-            print((candidate.findtext(namespaced(candidate)('artifactId')) or '').strip())
+            artifact = (candidate.findtext(namespaced(candidate)('artifactId')) or '').strip()
+            if artifact:
+                print(artifact)
     sys.exit(0)
 MERAPI_JAVAC = os.environ.get('MERAPI_JAVAC', '')
 if MERAPI and not MERAPI_JAVAC:
@@ -178,7 +180,6 @@ def effective_compiler_executions():
         return found
     return {}
 
-ECJ_PROPERTY = any(resolve((compiler.text or '').strip()) in ECJ_COMPILERS for compiler in project.iter(q('maven.compiler.compilerId')))
 EFFECTIVE_LEVELS = []
 EFFECTIVE_PROC = []
 EFFECTIVE_PROJECT = effective_project()
@@ -186,6 +187,21 @@ EFFECTIVE_EXECUTIONS = effective_compiler_executions()
 EFFECTIVE_ECJ, EFFECTIVE_ECJ_EXECUTIONS, EFFECTIVE_COMPILER_IN_BUILD = (
     effective_ecj(EFFECTIVE_PROJECT) if EFFECTIVE_PROJECT is not None else (False, [], False))
 ECJ_NATIVE_BUILD = bool(os.environ.get('ECJ_NATIVE_BUILD'))
+
+def effective_property(name):
+    if EFFECTIVE_PROJECT is None:
+        return None
+    eq = namespaced(EFFECTIVE_PROJECT)
+    value = EFFECTIVE_PROJECT.findtext(f"{eq('properties')}/{eq(name)}")
+    return value.strip() if value is not None else None
+
+def resolve_compiler(value):
+    value = resolve(value)
+    match = re.fullmatch(r'\$\{([^}]+)\}', value)
+    return (effective_property(match.group(1)) or value) if match else value
+
+ECJ_PROPERTY = (any(resolve_compiler((compiler.text or '').strip()) in ECJ_COMPILERS for compiler in project.iter(q('maven.compiler.compilerId')))
+                or effective_property('maven.compiler.compilerId') in ECJ_COMPILERS)
 # the compiler plugins of the pluginManagement sections: the ECJ arguments go to the plugins of the builds only
 MANAGED = {plugin for management in project.iter(q('pluginManagement')) for plugin in management.iter(q('plugin'))}
 IN_PROFILES = {plugin for profile in project.iter(q('profile')) for plugin in profile.iter(q('plugin'))}
@@ -276,17 +292,35 @@ def add_ecj(plugin):
     if ECJ_ARGS and plugin not in MANAGED:
         add_ecj_args(plugin, configuration)
 
+def version_tuple(value):
+    return tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3]
+
+def effective_compiler_version():
+    if EFFECTIVE_PROJECT is None:
+        return None
+    eq = namespaced(EFFECTIVE_PROJECT)
+    for path in ('plugins', 'pluginManagement/plugins'):
+        for plugin in EFFECTIVE_PROJECT.findall('/'.join(eq(tag) for tag in ['build'] + path.split('/') + ['plugin'])):
+            value = (plugin.findtext(eq('version')) or '').strip()
+            if plugin.findtext(eq('artifactId')) == 'maven-compiler-plugin' and re.match(r'\d', value):
+                return version_tuple(value)
+    return None
+
 def recent_compiler_plugin(plugin, recent=COMPILER_PLUGIN, resolved=False, minimum=(3, 13, 0)):
     version = plugin.find(q('version'))
-    if version is None:
-        text(plugin, 'version', recent)
+    value = (resolve((version.text or '').strip()) if resolved else version.text) if version is not None else None
+    if version is not None and not value:
         return None
-    value = resolve((version.text or '').strip()) if resolved else version.text
-    if not value or value.startswith('${'):
-        if value:
+    if value is None or value.startswith('${'):
+        old = effective_compiler_version() if resolved else None
+        if old is not None and old >= minimum:
+            return None
+        if version is None:
+            text(plugin, 'version', recent)
+        else:
             version.text = recent
-        return None
-    old = tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3]
+        return old
+    old = version_tuple(value)
     if old < minimum:
         version.text = recent
         return old
@@ -308,7 +342,7 @@ def remove_dependencies(plugin, removed):
             dependencies.remove(dependency)
 
 def ecj_native(plugin):
-    compilers = [resolve((compiler.text or '').strip()) for compiler in plugin.iter(q('compilerId'))]
+    compilers = [resolve_compiler((compiler.text or '').strip()) for compiler in plugin.iter(q('compilerId'))]
     return any(compiler in ECJ_COMPILERS for compiler in compilers) or (not compilers and ECJ_PROPERTY)
 
 def ecj_only(value):
@@ -388,8 +422,7 @@ def add_javac(plugin):
         CHANGED = True
         remove_dependencies(plugin, ECJ_DEPENDENCIES.__contains__)
         for compiler in plugin.iter(q('compilerId')):
-            value = resolve((compiler.text or '').strip())
-            if value in ECJ_COMPILERS or (EFFECTIVE_ECJ and value.startswith('${')):
+            if resolve_compiler((compiler.text or '').strip()) in ECJ_COMPILERS:
                 compiler.text = 'javac'
         no_ecj_warnings(plugin)
         print(f'{POM}: compiler plugin of ECJ changed to javac')
@@ -609,7 +642,7 @@ for plugin in declared:
 # to its pluginManagement, which its children inherit (and every pom of the build is rewritten anyway).
 if JAVAC:
     for compiler in project.iter(q('maven.compiler.compilerId')):
-        if resolve((compiler.text or '').strip()) in ECJ_COMPILERS:
+        if resolve_compiler((compiler.text or '').strip()) in ECJ_COMPILERS:
             compiler.text = 'javac'
             CHANGED = True
     if EFFECTIVE_ECJ and EFFECTIVE_COMPILER_IN_BUILD:
