@@ -246,6 +246,9 @@ def add_merapi(plugin):
         recent_compiler_plugin(plugin)
         settings = (('compilerId', 'merapi'), ('fork', 'false'), ('executable', MERAPI_JAVAC),
                     ('forceJavacCompilerUse', 'false'), ('forceLegacyJavacApi', 'false'))
+    if not MERAPI_FORK:
+        for args in plugin.iter(q('compilerArgs')):
+            move_jvm_args(args)
     for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
         if config is not configuration and not any(config.find(q(tag)) is not None for tag, _ in settings):
             continue
@@ -276,6 +279,33 @@ def override_effective_args(plugin, level):
         args = ET.SubElement(execution_configuration, q('compilerArgs'), {'combine.self': 'override'})
         for value in cleaned:
             text(args, 'arg', value)
+
+def move_jvm_args(args):
+    """The -J options of a compiler in the Maven JVM go to MAVEN_OPTS (ECJ_JVM_ARGS_FILE): plexus ignores them."""
+    jvm_option = None
+    for arg in list(args):
+        if not isinstance(arg.tag, str):
+            continue
+        value = resolve((arg.text or '').strip())
+        if jvm_option is not None and value.startswith('-J'):
+            if JVM_ARGS_FILE and '${' not in value:
+                with open(JVM_ARGS_FILE, 'a') as jvm_args:
+                    jvm_args.write(f'{jvm_option}={value[2:]}\n')
+            jvm_option = None
+            args.remove(arg)
+            continue
+        jvm_option = None
+        if value.startswith('-J'):
+            if value[2:] in ('--add-opens', '--add-exports', '--add-modules', '--add-reads'):
+                jvm_option = value[2:]
+            elif JVM_ARGS_FILE and '${' not in value and value[2:].startswith(('--add-opens=', '--add-exports=', '--add-modules=', '--add-reads=')):
+                with open(JVM_ARGS_FILE, 'a') as jvm_args:
+                    jvm_args.write(value[2:] + '\n')
+            args.remove(arg)
+    if not any(isinstance(arg.tag, str) for arg in args):
+        for arg in list(args):
+            args.remove(arg)
+        args.text = None
 
 def clean_compiler_args(args, level=None):
     """Adapts a compilerArgs list to the ECJ batch compiler, which rejects the javac only options."""
