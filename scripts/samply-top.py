@@ -7,9 +7,10 @@ import pathlib
 
 parser = argparse.ArgumentParser(
     description='Markdown table of the hottest functions of the samply profiles of each project directory.',
-    usage='samply-top.py <dir of project dirs of *.json.gz profiles> [--top N]')
+    usage='samply-top.py <dir of project dirs of *.json.gz profiles> [--top N] [--lib SUBSTRING]')
 parser.add_argument('dir')
 parser.add_argument('--top', type=int, default=15)
+parser.add_argument('--lib', help='only the samples with a frame in a library whose name contains SUBSTRING')
 options = parser.parse_args()
 
 
@@ -27,7 +28,7 @@ def load_symbols(profile_path):
     for library in data.get('data', []):
         table = library.get('symbol_table', [])
         addresses = {rva: strings[table[index]['symbol']] for rva, index in library.get('known_addresses', [])}
-        libraries[(library.get('debug_name'), normalized_id(library.get('debug_id', '')))] = addresses
+        libraries.setdefault((library.get('debug_name'), normalized_id(library.get('debug_id', ''))), {}).update(addresses)
         libraries.setdefault((library.get('debug_name'), None), addresses)
     return libraries
 
@@ -37,13 +38,13 @@ def column(table, key, length):
     return values if isinstance(values, list) and len(values) >= length else [None] * length
 
 
-def read_profile(path):
+def read_profile(path, lib_filter=None):
     self_time, total_time = collections.Counter(), collections.Counter()
     profile = json.loads(gzip.open(path).read())
     libs = profile.get('libs', [])
     symbols = load_symbols(path)
     shared_strings = profile.get('shared', {}).get('stringArray')
-    cpu = 0.0
+    cpu = all_cpu = 0.0
     for thread in profile.get('threads', []):
         strings = thread.get('stringArray', shared_strings) or []
         frames, funcs, resources = thread['frameTable'], thread['funcTable'], thread['resourceTable']
@@ -53,6 +54,15 @@ def read_profile(path):
         func_name, func_resource = funcs['name'], column(funcs, 'resource', len(funcs['name']))
         resource_lib = column(resources, 'lib', resources.get('length', 0))
         names = {}
+        frame_libs = {}
+
+        def frame_lib(frame):
+            if frame not in frame_libs:
+                resource = func_resource[frame_func[frame]]
+                lib = resource_lib[resource] if resource is not None and resource >= 0 else None
+                frame_libs[frame] = (libs[lib].get('debugName') or libs[lib].get('name') or '') \
+                    if lib is not None and 0 <= lib < len(libs) else ''
+            return frame_libs[frame]
 
         def frame_name(frame):
             if frame in names:
@@ -73,6 +83,21 @@ def read_profile(path):
             names[frame] = name
             return name
 
+        matching = {}
+
+        def in_lib(stack):
+            pending = []
+            while stack is not None and stack not in matching:
+                if lib_filter in frame_lib(stacks['frame'][stack]):
+                    matching[stack] = True
+                    break
+                pending.append(stack)
+                stack = stacks['prefix'][stack]
+            found = stack is not None and matching[stack]
+            for item in pending:
+                matching[item] = found
+            return found
+
         count = samples['length']
         stack_column = samples['stack']
         deltas = samples.get('threadCPUDelta')
@@ -83,6 +108,9 @@ def read_profile(path):
             weight = deltas[index]
             if stack is None or not weight:
                 continue
+            all_cpu += weight
+            if lib_filter and not in_lib(stack):
+                continue
             cpu += weight
             self_time[frame_name(stacks['frame'][stack])] += weight
             seen = set()
@@ -92,7 +120,7 @@ def read_profile(path):
                     seen.add(name)
                     total_time[name] += weight
                 stack = stacks['prefix'][stack]
-    return cpu, self_time, total_time
+    return cpu, all_cpu, self_time, total_time
 
 
 def cell(text):
@@ -111,17 +139,19 @@ for project in projects:
     if not profiles:
         continue
     self_time, total_time = collections.Counter(), collections.Counter()
-    cpu, unreadable = 0.0, []
+    cpu, all_cpu, unreadable = 0.0, 0.0, []
     for path in profiles:
         try:
-            profile_cpu, profile_self, profile_total = read_profile(path)
+            profile_cpu, profile_all_cpu, profile_self, profile_total = read_profile(path, options.lib)
         except Exception as error:
             unreadable.append(f'{path.name}: unreadable profile ({type(error).__name__}: {error})')
             continue
         cpu += profile_cpu
+        all_cpu += profile_all_cpu
         self_time.update(profile_self)
         total_time.update(profile_total)
     print(f'#### {project.name}: {len(profiles)} profiles, {cpu / 1e6:.2f} s of CPU'
+          + (f' in the samples with a frame of {options.lib} (of {all_cpu / 1e6:.2f} s)' if options.lib else '')
           + (f', {len(unreadable)} unreadable' if unreadable else ''))
     print()
     for line in unreadable:

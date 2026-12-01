@@ -44,14 +44,30 @@ The Java Flight Recording (head run, about 1 % overhead) keeps the last measured
 ## Merapi
 
 [Merapi](https://github.com/RoiSoleil/merapi) is a Java compiler written in Rust that accepts the command line of
-`javac`. The label `merapi` builds a project untouched, like `javac`, except that the compiler is Merapi, forked by the
-build tool: it is the real-world test of Merapi and `python3 scripts/perf-compare.py results javac merapi` compares it
+`javac`. The label `merapi` builds a project untouched, like `javac`, except that the compiler is Merapi: Maven builds
+run it in the Maven JVM through its Maven integration (the `merapi` compilerId of `io.github.roisoleil:merapi-maven`),
+as the `javac` label runs `javac` in process through `javax.tools`; Gradle builds and the JDK project fork it. It is
+the real-world test of Merapi and `python3 scripts/perf-compare.py results javac merapi` compares it
 with `javac`. Merapi only compiles a subset of Java yet (no generics, inner classes, lambdas or enums): most projects
 fail with "... is not implemented yet" errors, so the label is off by default and only runs on a few small projects
 (see [Run it](#run-it)).
 
-* `scripts/build-merapi.sh <merapi checkout> <output>` builds Merapi (`cargo build --release`) and copies the binary
-  to `<output>`.
+* `scripts/build-merapi.sh <merapi checkout> <output> [<jar>]` builds Merapi (`cargo build --release`) and copies the
+  binary to `<output>` (unless `<output>` is empty); with `<jar>`, it also builds `libmerapi_jni.so` (`--profile release-jni`) and
+  `java/merapi-maven` with it (`-Dmerapi.natives`), and copies the jar to `<jar>`.
+* Input `merapi_mode` of the workflow (`MERAPI_MODE` of `run-project.sh`): `in-process` (default) or `fork`. In
+  process, `run-project.sh` copies the jar of `MERAPI_MAVEN_JAR` (default: `merapi-maven.jar` at the root of this
+  repository) into the local Maven repository as `io.github.roisoleil:merapi-maven:HARNESS-SNAPSHOT`, adds
+  `--enable-native-access=ALL-UNNAMED` to `MAVEN_OPTS`, and `enable-ecj-maven.py` sets on every
+  `maven-compiler-plugin` `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
+  `forceLegacyJavacApi` to `false` (a deprecation warning of the plugin, but an inherited `true` would run the
+  `javac` of the JDK), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.13.0
+  when the plugin is older. `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork
+  the `javac` of the JDK. The log counts the compilations (`== Merapi compiled N times: N in the Maven JVM, N in forked
+  processes`, from the `Compiling ... with merapi [...]` lines of the plugin) and the compile tasks that still used
+  `javac`. `fork` is the former mode, for the coverage of the command line: `<compilerId>javac</compilerId>`,
+  `<fork>true</fork>` and `<executable>` the wrapper. The `-Xlint` and `-Werror` behaviour of `javac` differs between
+  its command line and `javax.tools`, so the two modes do not always give the same result.
 * `scripts/merapi-jdk.sh <merapi binary> <JDK> <directory>` makes a copy of the JDK of the build out of symbolic links
   whose `bin/javac` is a wrapper of Merapi: run as `javac` (Merapi then speaks like `javac`: messages, exit codes), with
   the `JAVA_HOME` of the real JDK, and it appends its arguments to the file of `MERAPI_INVOCATIONS`. Gradle checks that
@@ -59,8 +75,7 @@ fail with "... is not implemented yet" errors, so the label is off by default an
 * `scripts/run-project.sh <project> merapi merapi` builds the project with the binary of `MERAPI` (default: `merapi`
   at the root of this repository). No patch, no Lombok agent: Maven builds go through `scripts/enable-ecj-maven.py <pom>
   merapi`, which keeps the compiler configuration of every `maven-compiler-plugin` (build, `pluginManagement`,
-  profiles, executions) and only sets `<compilerId>javac</compilerId>`, `<fork>true</fork>` and
-  `<executable>` to the wrapper; Gradle builds get `settings/merapi.init.gradle.kts` in `init.d`, which sets
+  profiles, executions) and only sets the compiler (see `merapi_mode` above); Gradle builds get `settings/merapi.init.gradle.kts` in `init.d`, which sets
   `options.fork = true` and `options.forkOptions.executable` on every `JavaCompile` task when `MERAPI_JAVAC` is set (it
   does nothing for the other labels); the JDK project runs the wrapper instead of the `javac` of the JDK. The toolchain
   of `java { toolchain { ... } }` gives way to the executable (Gradle 8.10: Merapi compiles), but a task whose
@@ -72,20 +87,27 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   lines). A missing binary (Merapi did not build: the `Build Merapi` step does not fail the run) gives `merapi missing`.
 * The compile errors are read as for `javac` (Merapi prints the format of `javac` when its output is not a terminal),
   and the compile time comes from the time stamps of the Maven log, as for the other labels. Merapi runs in a process
-  of its own: the GC figures, the allocated memory and the peak memory are those of the Maven JVM, so they do not
-  compare with `javac`, which runs inside it. Merapi is compared with `javac` on the wall, compile and CPU times only
+  of its own in fork mode: the GC figures, the allocated memory and the peak memory are those of the Maven JVM, so they
+  do not compare with `javac`, which runs inside it. Merapi is compared with `javac` on the wall, compile and CPU times only
   (`perf-compare.py`, the dashboard).
 * Profiles (input `samply`, default `true`): the JFR equivalent for a native compiler is a sampling profiler.
   [samply](https://github.com/mstange/samply) (0.13.1, the release binary checked against its SHA-256) records every
-  Merapi process of a merapi build: with `SAMPLY` (the samply binary) and `SAMPLY_DIR`, `run-project.sh` has
-  `merapi-jdk.sh` wrap Merapi in `samply record` (1 kHz, CPU and off-CPU stacks, the symbols resolved at once in a
+  Merapi process of a merapi build. In process, `run-project.sh` records the whole Maven build in
+  `<SAMPLY_DIR>/<project>/maven.json.gz` (250 Hz, `SAMPLY_MAVEN_RATE`; `-XX:+DumpPerfMapAtExit` names the JIT code),
+  and the job summary only counts the samples with a frame of Merapi (`samply-top.py --lib merapi`): the native code of
+  `libmerapi_jni.so` and the threads it starts. Forked Merapi processes (fork mode, Gradle, the JDK project): with
+  `SAMPLY` (the samply binary) and `SAMPLY_DIR`, `run-project.sh` has `merapi-jdk.sh` wrap Merapi in `samply record` (1 kHz, CPU and off-CPU stacks, the symbols resolved at once in a
   `.syms.json` beside each profile), one `<SAMPLY_DIR>/<project>/merapi-<time>-<pid>.json.gz` per compilation (not for
   `-version`). Merapi keeps the stdout and stderr of the build tool; the output of samply goes to a `.log` beside the
   profile, copied into the build log (`== samply` lines). samply 0.13.1 exits 0 whatever the exit code of the command
-  on Linux: the wrapper reads the exit code of Merapi from a file of its own. When samply cannot start, Merapi runs
-  without it (no profile); when samply stops after Merapi started, the compilation fails (exit code 3) rather than
-  running twice. The runner needs `kernel.perf_event_paranoid=-1` (`ecj-build.yml` sets it; `run-project.sh` records
-  nothing otherwise). The job summary gets the hottest functions of each project (`scripts/samply-top.py`: CPU time of
+  on Linux: `scripts/samply-record.sh`, which runs a command under samply in both modes, reads the exit code of the
+  command from a pipe of its own. samply only writes the profile once every process that the command started has
+  exited: the processes that the command leaves behind (a daemon) are killed 10 seconds after it ended
+  (`SAMPLY_LINGER`), and samply 900 seconds after (`SAMPLY_TIMEOUT`, the profile is then lost), so that samply cannot
+  hang a build. When samply cannot start, Merapi or the build runs without it (no profile); when samply stops after
+  a forked Merapi started, the compilation fails (exit code 3) rather than running twice, and an in-process Maven
+  build is built again without profile. The runner needs `kernel.perf_event_paranoid=-1` (`ecj-build.yml` sets it;
+  `run-project.sh` records nothing otherwise). The job summary gets the hottest functions of each project (`scripts/samply-top.py`: CPU time of
   the samples, self and total) and the profiles are the `samply-<group>` artifact (14 days) of the job, which the
   project page of the dashboard links when the project recorded profiles. To open one: `samply load
   merapi-....json.gz` (it reads the `.syms.json` beside it), or drop the `.json.gz` on https://profiler.firefox.com
