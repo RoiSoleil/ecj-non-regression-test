@@ -62,7 +62,8 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   `maven-compiler-plugin` `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
   `forceLegacyJavacApi` to `false` (a deprecation warning of the plugin, but an inherited `true` would run the
   `javac` of the JDK), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.13.0
-  when the plugin is older. `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork
+  when the plugin is older. The `-J` options of `compilerArgs`, which `plexus-compiler-javac` ignores in process, go
+  to `MAVEN_OPTS` as for ECJ (the `--add-exports`/`--add-opens` of Error Prone: Guava). `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork
   the `javac` of the JDK. The log counts the compilations (`== Merapi compiled N times: N in the Maven JVM, N in forked
   processes`, from the `Compiling ... with merapi [...]` lines of the plugin) and the compile tasks that still used
   `javac`. `fork` is the former mode, for the coverage of the command line: `<compilerId>javac</compilerId>`,
