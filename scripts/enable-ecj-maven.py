@@ -16,6 +16,10 @@ MERAPI = ECJ_VERSION == 'merapi'
 MERAPI_JAVAC = os.environ.get('MERAPI_JAVAC', '')
 if MERAPI and not MERAPI_JAVAC:
     sys.exit('MERAPI_JAVAC must give the javac executable of Merapi')
+MERAPI_FORK = os.environ.get('MERAPI_MODE') == 'fork'
+MERAPI_MAVEN_VERSION = os.environ.get('MERAPI_MAVEN_VERSION', '')
+if MERAPI and not MERAPI_FORK and not MERAPI_MAVEN_VERSION:
+    sys.exit('MERAPI_MAVEN_VERSION must give the version of io.github.roisoleil:merapi-maven in the local repository')
 
 # keep the comments: some builds read them (Camel's camel-package-maven-plugin looks for "<!-- camel ...: START -->"
 # markers in parent/pom.xml and fails with a NullPointerException without them)
@@ -179,11 +183,7 @@ def add_ecj(plugin):
                 execution_configuration.remove(old)
             ET.SubElement(execution_configuration, q('compilerArgs'), {'combine.self': 'override'})
     # a recent compiler plugin: old ones fail with plexus-compiler-eclipse (API incompatibility, or version 4.0.0-beta resolved)
-    version = plugin.find(q('version'))
-    if version is None:
-        text(plugin, 'version', COMPILER_PLUGIN)
-    elif version.text and (version.text.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', version.text)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
-        version.text = COMPILER_PLUGIN
+    recent_compiler_plugin(plugin)
     level = max(filter(None, [java_level(configuration.findtext(q(tag))) for tag in ('release', 'target', 'source')]
                        + [java_level(PROPERTIES.get(f'maven.compiler.{tag}')) for tag in ('release', 'target', 'source')]
                        + [java_level(value) for value in EFFECTIVE_LEVELS]),
@@ -222,9 +222,30 @@ def add_ecj(plugin):
     if ECJ_ARGS and plugin not in MANAGED:
         add_ecj_args(plugin, configuration)
 
+def recent_compiler_plugin(plugin):
+    version = plugin.find(q('version'))
+    if version is None:
+        text(plugin, 'version', COMPILER_PLUGIN)
+    elif version.text and (version.text.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', version.text)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
+        version.text = COMPILER_PLUGIN
+
 def add_merapi(plugin):
     configuration = child(plugin, 'configuration')
-    settings = (('compilerId', 'javac'), ('fork', 'true'), ('executable', MERAPI_JAVAC))
+    if MERAPI_FORK:
+        settings = (('compilerId', 'javac'), ('fork', 'true'), ('executable', MERAPI_JAVAC))
+    else:
+        dependencies = child(plugin, 'dependencies')
+        for dependency in list(dependencies.findall(q('dependency'))):
+            artifact = (dependency.findtext(q('artifactId')) or '').strip()
+            if artifact in ('ecj', 'tycho-compiler-jdt', 'merapi-maven') or artifact.startswith('plexus-compiler-'):
+                dependencies.remove(dependency)
+        dependency = ET.SubElement(dependencies, q('dependency'))
+        text(dependency, 'groupId', 'io.github.roisoleil')
+        text(dependency, 'artifactId', 'merapi-maven')
+        text(dependency, 'version', MERAPI_MAVEN_VERSION)
+        recent_compiler_plugin(plugin)
+        settings = (('compilerId', 'merapi'), ('fork', 'false'), ('executable', MERAPI_JAVAC),
+                    ('forceJavacCompilerUse', 'false'), ('forceLegacyJavacApi', 'false'))
     for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
         if config is not configuration and not any(config.find(q(tag)) is not None for tag, _ in settings):
             continue
@@ -357,7 +378,7 @@ for plugin in declared:
     enable(plugin)
     # an execution (or a profile) that sets its own compiler would win over the plugin level setting
     for compiler in plugin.iter(q('compilerId')):
-        compiler.text = 'javac' if MERAPI else 'eclipse'
+        compiler.text = ('javac' if MERAPI_FORK else 'merapi') if MERAPI else 'eclipse'
 # A pom packaging (a parent or an aggregator) compiles nothing: a compiler plugin in its build would run the compiler
 # executions it inherits (PMD's pmd-scala-common, whose sources the pmd-scala_2.1x modules compile), so the plugin goes
 # to its pluginManagement, which its children inherit (and every pom of the build is rewritten anyway).
@@ -401,4 +422,4 @@ if prolog is not None and epilogue is not None:
 else:
     # an encoding that Python does not know, or no end tag found: the pom compiles with ECJ all the same
     tree.write(POM, encoding='UTF-8', xml_declaration=True)
-print(f'{POM}: compiling with Merapi {MERAPI_JAVAC}' if MERAPI else f'{POM}: compiling with ECJ {ECJ_VERSION}')
+print((f'{POM}: compiling with Merapi {MERAPI_JAVAC}' if MERAPI_FORK else f'{POM}: compiling with Merapi in the Maven JVM (merapi-maven {MERAPI_MAVEN_VERSION})') if MERAPI else f'{POM}: compiling with ECJ {ECJ_VERSION}')

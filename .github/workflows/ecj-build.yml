@@ -31,6 +31,11 @@ on:
         description: "'false' turns off the samply profiles of the Merapi processes of the merapi builds"
         type: string
         required: false
+      merapi_mode:
+        description: "'fork': the merapi builds fork Merapi's javac command line instead of running the merapi compilerId in the Maven JVM"
+        type: string
+        required: false
+        default: ""
       tests:
         description: "'all': every build runs the test command of its project (a calibration), not only the second builds of the projects whose class files differ"
         type: string
@@ -104,9 +109,14 @@ jobs:
         with: { name: merapi }
       - name: Install Merapi
         if: matrix.label == 'merapi'
+        env:
+          MERAPI_MODE_INPUT: ${{ inputs.merapi_mode }}
         run: |
           if [ -f merapi ]; then chmod +x merapi; else echo "::warning::no Merapi binary: the builds are reported as merapi missing"; fi
           echo "MERAPI=$PWD/merapi" >> "$GITHUB_ENV"
+          echo "MERAPI_MODE=${MERAPI_MODE_INPUT:-in-process}" >> "$GITHUB_ENV"
+          echo "MERAPI_MAVEN_JAR=$PWD/merapi-maven.jar" >> "$GITHUB_ENV"
+          if [ "$MERAPI_MODE_INPUT" != fork ] && [ ! -f merapi-maven.jar ]; then echo "::warning::no merapi-maven jar: the Maven builds are reported as merapi missing"; fi
       - name: Install samply
         if: matrix.label == 'merapi' && inputs.samply != 'false'
         continue-on-error: true
@@ -202,7 +212,7 @@ jobs:
           retention-days: 14
       - name: Hottest functions of Merapi
         if: always() && matrix.label == 'merapi' && inputs.samply != 'false'
-        run: python3 scripts/samply-top.py samply >> "$GITHUB_STEP_SUMMARY" || true
+        run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] || echo --lib merapi) >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         if: always() && matrix.label == 'merapi'
         with:

@@ -35,6 +35,9 @@ on:
       merapi_ref:
         description: "RoiSoleil/merapi branch, tag or commit (full SHA, or a short one of a branch) for the merapi label (default: main)"
         required: false
+      merapi_mode:
+        description: "How the merapi label compiles the Maven builds: in-process (the merapi compilerId of merapi-maven, in the Maven JVM) or fork (the maven-compiler-plugin forks Merapi's javac command line; default: in-process)"
+        required: false
       failed_from:
         description: "Id of an earlier run on the dashboard: build only its projects whose build failed or is missing with one of the labels (default: every project)"
         required: false
@@ -232,6 +235,7 @@ jobs:
         continue-on-error: true
         env:
           MERAPI_REF: ${{ github.event.inputs.merapi_ref || 'main' }}
+          MERAPI_MODE: ${{ github.event.inputs.merapi_mode }}
         run: |
           for attempt in 1 2 3; do
             rm -rf merapi-src
@@ -247,10 +251,19 @@ jobs:
           echo "sha=$(git -C merapi-src rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
-          bash scripts/build-merapi.sh merapi-src merapi | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$MERAPI_MODE" = fork ]; then
+            bash scripts/build-merapi.sh merapi-src merapi | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            bash scripts/build-merapi.sh merapi-src merapi merapi-maven.jar | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v7
         if: steps.merapi.outcome == 'success'
-        with: { name: merapi, path: merapi }
+        with:
+          name: merapi
+          path: |
+            merapi
+            merapi-maven.jar
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         with: { name: ecj-HEAD.jar, path: ecj-HEAD.jar }
       - uses: actions/upload-artifact@v7
@@ -273,6 +286,7 @@ jobs:
       bytecode: ${{ github.event.inputs.bytecode }}
       jfr: ${{ github.event.inputs.jfr }}
       samply: ${{ github.event.inputs.samply }}
+      merapi_mode: ${{ github.event.inputs.merapi_mode }}
       tests: ${{ github.event.inputs.tests }}
 
   # The projects that look like regressions are built a second time, alone in their job, with both compilers: a failure

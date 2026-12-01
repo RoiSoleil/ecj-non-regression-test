@@ -19,13 +19,10 @@ done
   if [ -n "${SAMPLY:-}" ] && [ -n "${SAMPLY_PREFIX:-}" ]; then
     echo 'case "$*" in -version|-fullversion|--version) ;; *)'
     printf '  PROFILE=%q-$(date +%%s%%N)-$$.json.gz\n' "$SAMPLY_PREFIX"
-    echo '  exec 7>&1 8>&2'
-    printf '  JAVA_HOME=%q MERAPI_STARTED="$PROFILE.started" MERAPI_STATUS="$PROFILE.status" %q record --save-only --no-open --unstable-presymbolicate -o "$PROFILE" -- /bin/bash -c '"'"': > "$MERAPI_STARTED"; (exec -a javac "$0" "$@" 1>&7 2>&8 7>&- 8>&-); echo $? > "$MERAPI_STATUS"'"'"' %q "$@" > "$PROFILE.log" 2>&1\n' "$JDK" "$SAMPLY" "$MERAPI"
-    echo '  exec 7>&- 8>&-'
+    printf '  SAMPLY=%q JAVA_HOME=%q bash %q "$PROFILE" /bin/bash -c '"'"'exec -a javac "$0" "$@"'"'"' %q "$@"\n' "$SAMPLY" "$JDK" "$(dirname "$(realpath "$0")")/samply-record.sh" "$MERAPI"
+    echo '  status=$?'
     echo '  [ -s "$PROFILE.log" ] || rm -f "$PROFILE.log"'
-    echo '  if [ -s "$PROFILE.status" ]; then status="$(cat "$PROFILE.status")"; rm -f "$PROFILE.status" "$PROFILE.started"; exit "$status"; fi'
-    echo '  if [ -e "$PROFILE.started" ]; then rm -f "$PROFILE.started"; echo "error: samply stopped before Merapi ended (see $PROFILE.log)" >&2; exit 3; fi'
-    echo '  rm -f "$PROFILE" "${PROFILE%.gz}.syms.json"'
+    echo '  [ "$status" = 125 ] || exit "$status"'
     echo ';; esac'
   fi
   printf 'JAVA_HOME=%q exec -a javac %q "$@"\n' "$JDK" "$MERAPI"
