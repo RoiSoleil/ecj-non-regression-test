@@ -302,7 +302,7 @@ def effective_compiler_version():
     for path in ('plugins', 'pluginManagement/plugins'):
         for plugin in EFFECTIVE_PROJECT.findall('/'.join(eq(tag) for tag in ['build'] + path.split('/') + ['plugin'])):
             value = (plugin.findtext(eq('version')) or '').strip()
-            if plugin.findtext(eq('artifactId')) == 'maven-compiler-plugin' and re.match(r'\d', value):
+            if (plugin.findtext(eq('artifactId')) or '').strip() == 'maven-compiler-plugin' and re.match(r'\d', value):
                 return version_tuple(value)
     return None
 
