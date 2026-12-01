@@ -30,6 +30,8 @@ xml_parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis
 xml_parser.feed(original)
 tree = ET.ElementTree(xml_parser.close())
 project = tree.getroot()
+if project.tag.rpartition('}')[2] != 'project':
+    sys.exit(0)
 ns = project.tag[1:].partition('}')[0] if project.tag.startswith('{') else ''  # a pom may have no namespace
 if ns:
     ET.register_namespace('', ns)
@@ -250,10 +252,13 @@ def add_merapi(plugin):
         settings = (('compilerId', 'merapi'), ('fork', 'false'), ('executable', MERAPI_JAVAC),
                     ('forceJavacCompilerUse', 'false'), ('forceLegacyJavacApi', 'false'))
     if not MERAPI_FORK:
-        forked = any(resolve((fork.text or '').strip()) == 'true' for fork in plugin.iter(q('fork')))
         for args in plugin.iter(q('compilerArgs')):
             move_jvm_args(args)
-            if forked:
+        configuration_fork = configuration.findtext(q('fork')) or PROPERTIES.get('maven.compiler.fork', '')
+        for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
+            fork = config.findtext(q('fork')) or configuration_fork
+            args = config.find(q('compilerArgs'))
+            if args is not None and resolve(fork.strip()) == 'true':
                 basedir_processor_options(args)
     for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
         if config is not configuration and not any(config.find(q(tag)) is not None for tag, _ in settings):
@@ -287,7 +292,6 @@ def override_effective_args(plugin, level):
             text(args, 'arg', value)
 
 def move_jvm_args(args):
-    """The -J options of a compiler in the Maven JVM go to MAVEN_OPTS (ECJ_JVM_ARGS_FILE): plexus ignores them."""
     jvm_option = None
     for arg in list(args):
         if not isinstance(arg.tag, str):
@@ -318,12 +322,11 @@ def move_jvm_args(args):
         args.text = None
 
 def basedir_processor_options(args):
-    """A forked compiler runs in the module directory: the -A paths relative to it get ${project.basedir} in process."""
     for arg in args:
         if not isinstance(arg.tag, str):
             continue
         match = re.fullmatch(r'(-A[^=]+=)(.+)', (arg.text or '').strip())
-        if not match or '${' in match.group(2) or os.path.isabs(match.group(2)):
+        if not match or '${' in match.group(2) or os.path.isabs(match.group(2)) or not re.search(r'[/\\.]', match.group(2)):
             continue
         if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(POM)), match.group(2))):
             arg.text = match.group(1) + '${project.basedir}/' + match.group(2)
