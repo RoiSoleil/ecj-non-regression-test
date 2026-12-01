@@ -27,6 +27,10 @@ while IFS= read -r project; do
     [ -f "$results/$project-$label.status" ] && status="$(tr -d '\n' < "$results/$project-$label.status")"
     errors=0
     [ -f "$results/$project-$label.errors" ] && errors="$(grep -c . "$results/$project-$label.errors" || true)"
+    if [ "$status" = success ] && [ -f "$results/$project-$label.metrics" ] \
+        && [ "$(jq -r '.classes // empty' "$results/$project-$label.metrics" 2>/dev/null)" = 0 ]; then
+      status="⚠️ success (suspect: no classes)"
+    fi
     [ "$errors" -gt 0 ] && status="$status ($errors errors)"
     row="$row | $status"
   done

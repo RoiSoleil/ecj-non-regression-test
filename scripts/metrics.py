@@ -68,16 +68,17 @@ def parse(run):
             m = GC_CPU.search(line)
             if m:
                 gc_cpu += number(m.group(1)) + number(m.group(2))
-    classes, class_bytes = (0, 0)
+    produced = {}
     if (run / 'classes').exists():
         classes, class_bytes = (int(x) for x in (run / 'classes').read_text().split()[:2])
+        produced = {'classes': classes, 'class_kb': round(class_bytes / 1024)}
     return {
         'wall_s': wall, 'cpu_s': round(user + system, 2), 'rss_mb': round(rss_kb / 1024),
         'compile_s': compile_seconds(run / 'run.log'),
         'gc_count': len(pauses), 'gc_full': full, 'gc_pause_total_ms': round(sum(pauses), 1),
         'gc_pause_max_ms': round(max(pauses, default=0.0), 1), 'gc_cpu_s': round(gc_cpu, 2),
         'heap_before_gc_peak_mb': heap_peak, 'alloc_mb': alloc,
-        'classes': classes, 'class_kb': round(class_bytes / 1024),
+        **produced,
     }
 
 

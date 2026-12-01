@@ -23,7 +23,19 @@ Update the pins in a pull request.
 
 ## Performance: javac against ECJ
 
-Every project is also built untouched with the JDK's `javac` (label `javac`, no ECJ, no patch). Every build runs
+Every project is also built untouched with the JDK's `javac` (label `javac`, no ECJ, no patch), except a project that
+compiles with ECJ itself (a `maven-compiler-plugin` whose `compilerId`, or `maven.compiler.compilerId`, is `eclipse`:
+Jgit's `ecj` profile, active by default, Sqlancer): `enable-ecj-maven.py <pom> javac`, run on every pom of the javac
+label, gives these compiler plugins `javac` back (the ECJ dependencies, the ECJ only arguments such as
+`-properties <prefs file>` and `failOnWarning`, set for the warnings of ECJ, are removed) and leaves the other poms
+as they are, except for ECJ only arguments that `javac` would reject anyway, so that the label measures `javac`. A `javac` build that still says `Compiling with eclipse` (a remote parent)
+is reported as `javac not used`. The `merapi` label drops the same ECJ only arguments. The incremental builds of
+gitflow-incremental-builder are off for every label (`-Dgib.disable=true`): it found no change and compiled nothing
+(TestcontainersSpringBoot). A successful build that produced no class file is flagged `suspect: no classes` in the
+status table, the comparison of the ECJ builds (new compile errors are still a regression; a head build that compiled
+nothing while the released one compiled is a regression too), `perf-compare.py` and the dashboard, and is not counted as compiling nor compared.
+The ECJ builds of the JDK project write no class file on purpose (`-d none`): `"ecj_no_class_files": true` in
+`projects.json` leaves the count out of their metrics. Every build runs
 once, with `-Xms4g -Xmx4g -XX:+UseG1GC`: there is no warm-up build, so the wall time includes the download of the
 dependencies, unless the project keeps its `~/.m2` between the runs (`"cache_m2": true` in `projects.json`; the caches
 of a repository are limited to 10 GB, so only the projects with the longest downloads ask for it). The compile time is

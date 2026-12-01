@@ -83,6 +83,7 @@ function hintChip(hint) {
 }
 function statusChip(s, errors) {
 	if (!s) return '<span class="chip none">not run</span>';
+	if (s.status === 'success' && s.suspect) return `<span class="chip warn" title="The build succeeded but produced no class files: it compiled nothing">suspect: ${esc(s.suspect)}</span>`;
 	if (s.status === 'success') return '<span class="chip ok">compiles</span>';
 	if (s.inconclusive)
 		return `<span class="chip warn" title="${esc(INCONCLUSIVE_TITLES[s.inconclusive])}">${errors ? fmt(errors, 0) + ' errors (inconclusive)' : 'inconclusive'}</span>`;
@@ -246,7 +247,7 @@ async function viewOverview() {
 	const summary = await json(summaryPath);
 	const t = run.totals;
 	const projects = summary.projects;
-	const javacOkHeadKo = projects.filter(p => p.labels.javac?.status === 'success' && p.labels.head?.status === 'build failed');
+	const javacOkHeadKo = projects.filter(p => p.labels.javac?.status === 'success' && !p.labels.javac.suspect && p.labels.head?.status === 'build failed');
 	// the probable cause of each of them (scripts/causes.py), most frequent first; the older runs have none
 	const causeCounts = {};
 	javacOkHeadKo.forEach(p => { if (p.cause) causeCounts[p.cause] = (causeCounts[p.cause] || 0) + 1; });
@@ -385,7 +386,7 @@ async function viewErrors() {
 	const summary = await json(summaryPath);
 	const selected = route().params.get('family') || '';
 	const projects = summary.projects;
-	const javacOkHeadKo = projects.filter(p => p.labels.javac?.status === 'success' && p.labels.head?.status === 'build failed');
+	const javacOkHeadKo = projects.filter(p => p.labels.javac?.status === 'success' && !p.labels.javac.suspect && p.labels.head?.status === 'build failed');
 	const top = projects.filter(p => (p.labels.head?.errors || 0) + (p.labels.baseline?.errors || 0) > 0)
 		.sort((a, b) => (b.labels.head?.errors || 0) - (a.labels.head?.errors || 0)).slice(0, 25).reverse();
 	app.innerHTML = `

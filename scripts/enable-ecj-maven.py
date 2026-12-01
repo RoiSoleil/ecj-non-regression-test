@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes a Maven build compile with ECJ (plexus-compiler-eclipse) by adding the compiler plugin to the root pom.
 
-usage: enable-ecj-maven.py <pom.xml> <ecj version, or merapi>
+usage: enable-ecj-maven.py <pom.xml> <ecj version, merapi, or javac>
 """
 import json
 import os
@@ -14,6 +14,13 @@ PLEXUS_ECLIPSE = "2.15.0"
 COMPILER_PLUGIN = "3.13.0"
 MERAPI_COMPILER_PLUGIN = "3.16.0"
 MERAPI = ECJ_VERSION == 'merapi'
+JAVAC = ECJ_VERSION == 'javac'
+CHANGED = False
+ECJ_VALUE_OPTIONS = ('-properties', '-annotationpath', '-log', '-repeat', '-maxProblems')
+ECJ_FLAGS = ('-enableJavadoc', '-preserveAllLocals', '-noExit', '-time', '-progress', '-referenceInfo', '-inlineJSR',
+             '-genericsignature', '-Xemacs', '-failOnWarning', '--failOnWarning', '-missingNullDefault', '-noImportError', '-showversion')
+ECJ_FLAG_PREFIXES = ('-warn:', '-err:', '-info:', '-nowarn:', '-proceedOnError', '-?:warn')
+ECJ_KEYS = {option[1:] for option in ECJ_VALUE_OPTIONS + ECJ_FLAGS} | {'warn', 'err', 'info', 'proceedOnError'}
 MERAPI_JAVAC = os.environ.get('MERAPI_JAVAC', '')
 if MERAPI and not MERAPI_JAVAC:
     sys.exit('MERAPI_JAVAC must give the javac executable of Merapi')
@@ -53,6 +60,7 @@ def child(parent, tag):
 def text(parent, tag, value):
     ET.SubElement(parent, q(tag)).text = value
 
+had_build = project.find(q('build')) is not None
 build = child(project, 'build')
 
 def ecj_compiler_args():
@@ -129,6 +137,8 @@ def effective_compiler_executions():
         return found
     return {}
 
+ECJ_COMPILERS = ('eclipse', 'jdt')
+ECJ_PROPERTY = any(resolve((compiler.text or '').strip()) in ECJ_COMPILERS for compiler in project.iter(q('maven.compiler.compilerId')))
 EFFECTIVE_LEVELS = []
 EFFECTIVE_PROC = []
 EFFECTIVE_EXECUTIONS = effective_compiler_executions()
@@ -234,7 +244,89 @@ def recent_compiler_plugin(plugin, recent=COMPILER_PLUGIN, resolved=False):
     if value and (value.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
         version.text = recent
 
+def ecj_native(plugin):
+    compilers = [resolve((compiler.text or '').strip()) for compiler in plugin.iter(q('compilerId'))]
+    return any(compiler in ECJ_COMPILERS for compiler in compilers) or (not compilers and ECJ_PROPERTY)
+
+def ecj_only(value):
+    return value in ECJ_FLAGS or value.startswith(ECJ_FLAG_PREFIXES) or bool(re.fullmatch(r'-(1\.[3-8]|[5-9]|[1-9]\d)', value))
+
+def without_ecj_tokens(tokens, drop_value=False):
+    kept = []
+    for token in tokens:
+        value = resolve(token)
+        if drop_value or value in ECJ_VALUE_OPTIONS or ecj_only(value):
+            drop_value = not drop_value and value in ECJ_VALUE_OPTIONS
+            print(f'{POM}: ECJ argument dropped: {value}')
+        else:
+            kept.append(token)
+    return kept, drop_value
+
+def drop_ecj_args(plugin):
+    dropped = False
+    for arguments in plugin.iter(q('compilerArguments')):
+        for entry in list(arguments):
+            if isinstance(entry.tag, str) and entry.tag.rpartition('}')[2] in ECJ_KEYS:
+                arguments.remove(entry)
+                dropped = True
+                print(f'{POM}: ECJ argument dropped: -{entry.tag.rpartition("}")[2]} {(entry.text or "").strip()}')
+    for args in plugin.iter(q('compilerArgs')):
+        drop_value = False
+        for arg in list(args):
+            if not isinstance(arg.tag, str):
+                continue
+            tokens = (arg.text or '').split()
+            kept, drop_value = without_ecj_tokens(tokens, drop_value)
+            if len(kept) != len(tokens):
+                dropped = True
+                if kept:
+                    arg.text = ' '.join(kept)
+                else:
+                    args.remove(arg)
+        if not any(isinstance(arg.tag, str) for arg in args):
+            for arg in list(args):
+                args.remove(arg)
+            args.text = None
+    for parent in list(plugin.iter()):
+        for argument in parent.findall(q('compilerArgument')):
+            tokens = (argument.text or '').split()
+            kept, _ = without_ecj_tokens(tokens)
+            if len(kept) != len(tokens):
+                dropped = True
+                if kept:
+                    argument.text = ' '.join(kept)
+                else:
+                    parent.remove(argument)
+    return dropped
+
+def no_ecj_warnings(plugin):
+    configuration = child(plugin, 'configuration')
+    for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
+        for fail in config.findall(q('failOnWarning')):
+            config.remove(fail)
+    text(configuration, 'failOnWarning', 'false')
+
+def add_javac(plugin):
+    global CHANGED
+    if ecj_native(plugin):
+        CHANGED = True
+        dependencies = plugin.find(q('dependencies'))
+        for dependency in list(dependencies) if dependencies is not None else []:
+            artifact = (dependency.findtext(q('artifactId')) or '').strip()
+            if artifact in ('ecj', 'tycho-compiler-jdt', 'plexus-compiler-eclipse', 'plexus-compiler-api'):
+                dependencies.remove(dependency)
+        for compiler in plugin.iter(q('compilerId')):
+            if resolve((compiler.text or '').strip()) in ECJ_COMPILERS:
+                compiler.text = 'javac'
+        no_ecj_warnings(plugin)
+        print(f'{POM}: compiler plugin of ECJ changed to javac')
+    if drop_ecj_args(plugin):
+        CHANGED = True
+
 def add_merapi(plugin):
+    if ecj_native(plugin):
+        no_ecj_warnings(plugin)
+    drop_ecj_args(plugin)
     configuration = child(plugin, 'configuration')
     if MERAPI_FORK:
         settings = (('compilerId', 'javac'), ('fork', 'true'), ('executable', MERAPI_JAVAC))
@@ -428,16 +520,27 @@ def new_compiler(plugins):
 
 # every maven-compiler-plugin of the pom: build, pluginManagement and profiles
 declared = [p for p in project.iter(q('plugin')) if p.findtext(q('artifactId')) == 'maven-compiler-plugin']
-enable = add_merapi if MERAPI else add_ecj
+enable = add_javac if JAVAC else add_merapi if MERAPI else add_ecj
 for plugin in declared:
     enable(plugin)
+    if JAVAC:
+        continue
     # an execution (or a profile) that sets its own compiler would win over the plugin level setting
     for compiler in plugin.iter(q('compilerId')):
         compiler.text = ('javac' if MERAPI_FORK else 'merapi') if MERAPI else 'eclipse'
 # A pom packaging (a parent or an aggregator) compiles nothing: a compiler plugin in its build would run the compiler
 # executions it inherits (PMD's pmd-scala-common, whose sources the pmd-scala_2.1x modules compile), so the plugin goes
 # to its pluginManagement, which its children inherit (and every pom of the build is rewritten anyway).
-if (project.findtext(q('packaging')) or '').strip() == 'pom':
+if JAVAC:
+    for compiler in project.iter(q('maven.compiler.compilerId')):
+        if resolve((compiler.text or '').strip()) in ECJ_COMPILERS:
+            compiler.text = 'javac'
+            CHANGED = True
+    if not CHANGED:
+        sys.exit(0)
+    if not had_build and len(build) == 0:
+        project.remove(build)
+elif (project.findtext(q('packaging')) or '').strip() == 'pom':
     if all(plugin in IN_PROFILES for plugin in declared):
         plugin = new_compiler(child(child(build, 'pluginManagement'), 'plugins'))
         MANAGED.add(plugin)  # not a plugin of the build: no ECJ arguments
@@ -477,4 +580,4 @@ if prolog is not None and epilogue is not None:
 else:
     # an encoding that Python does not know, or no end tag found: the pom compiles with ECJ all the same
     tree.write(POM, encoding='UTF-8', xml_declaration=True)
-print((f'{POM}: compiling with Merapi {MERAPI_JAVAC}' if MERAPI_FORK else f'{POM}: compiling with Merapi in the Maven JVM (merapi-maven {MERAPI_MAVEN_VERSION})') if MERAPI else f'{POM}: compiling with ECJ {ECJ_VERSION}')
+print(f'{POM}: compiling with javac' if JAVAC else (f'{POM}: compiling with Merapi {MERAPI_JAVAC}' if MERAPI_FORK else f'{POM}: compiling with Merapi in the Maven JVM (merapi-maven {MERAPI_MAVEN_VERSION})') if MERAPI else f'{POM}: compiling with ECJ {ECJ_VERSION}')

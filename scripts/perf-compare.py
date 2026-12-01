@@ -40,6 +40,9 @@ def load(name, label):
         data = json.loads(metrics.read_text())
     except ValueError:
         return None
+    if data.get('classes') == 0:
+        suspects.add(name)
+        return None
     # a build that took no time is a broken measurement; the other metrics are optional (older results do not have them)
     return data if data.get('wall_s', 0) > 0 else None
 
@@ -63,11 +66,12 @@ def pct(r):
     return 'n/a' if r >= 1e3 else f'{(r - 1) * 100:+.0f} %'
 
 
-rows, skipped = [], []
+rows, skipped, suspects = [], [], set()
 for name in sorted({p.name.rsplit('-', 1)[0] for p in results.glob(f'*-{javac}.metrics')}):
     j, e = load(name, javac), load(name, ecj)
     if j is None or e is None:
-        skipped.append(name)
+        if name not in suspects:
+            skipped.append(name)
         continue
     # only the metrics that both builds have
     r = {k: ratio(j, e, k) for k, *_ in METRICS if j.get(k) is not None and e.get(k) is not None}
@@ -137,6 +141,8 @@ if rows:
                             for k, *_ in shown) + f" | {classes(row)} |")
 if skipped:
     print(f"\nNot compared (a build failed or was not run): {', '.join(skipped)}")
+if suspects:
+    print(f"\n⚠️ Suspect: a successful build that produced no class files (not compared): {', '.join(sorted(suspects))}")
 
 # ---- HTML report ----
 if html_path:
@@ -181,6 +187,8 @@ if html_path:
     overall = ''.join(f'<div class="stat"><b>{pct(geo[k])}</b><span>{t.lower()}</span></div>' for k, t, *_ in shown) if rows else ''
     skipped_note = (f'<p class="note">Not compared (a build failed or was not run): {html.escape(", ".join(skipped))}.</p>'
                     if skipped else '')
+    skipped_note += (f'<p class="note">⚠️ Suspect: a successful build that produced no class files (not compared): '
+                     f'{html.escape(", ".join(sorted(suspects)))}.</p>' if suspects else '')
     pathlib.Path(html_path).write_text(f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>javac against {NAME}</title>

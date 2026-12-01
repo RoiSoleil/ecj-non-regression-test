@@ -219,7 +219,11 @@ if [ "$ECJ_VERSION" = merapi ]; then
     cp "$ROOT/settings/merapi.init.gradle.kts" "$MERAPI_INIT_SCRIPT.$$"
     mv -f "$MERAPI_INIT_SCRIPT.$$" "$MERAPI_INIT_SCRIPT"
   fi
-elif [ "$ECJ_VERSION" != javac ] && ! { [ -n "$PATCH" ] && [ -f "$ROOT/patches/$PATCH" ]; } && [ -f pom.xml ]; then
+elif [ "$ECJ_VERSION" = javac ]; then
+  find . -name 'pom*.xml' -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
+    python3 "$ROOT/scripts/enable-ecj-maven.py" "$pom" javac >>"$LOG" 2>&1
+  done
+elif ! { [ -n "$PATCH" ] && [ -f "$ROOT/patches/$PATCH" ]; } && [ -f pom.xml ]; then
   EFFECTIVE_ARGS=$(grep -oE '(^| )(-(P|D)[^ ]+|(-f|--file) [^ ]+)' <<<"$CMD" | tr '\n' ' ')
   touch "$DIR.effective-start"
   if MAVEN_OPTS="${MAVEN_OPTS:-} -Xmx3g" timeout 300 mvn -B -q $REPO_ARGS $EFFECTIVE_ARGS -Dsort.skip=true -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=15000 -Daether.connector.http.retryHandler.serviceUnavailable=429,503 help:effective-pom -Doutput="$DIR.effective-pom.xml" >>"$LOG" 2>&1; then
@@ -307,6 +311,7 @@ BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dformatter.skip=true -Dspring-javaformat.skip
 # pgpverify-maven-plugin asks a key server for the signature of every dependency: a key server that answers 404 failed
 # Dropwizard, with javac too (nothing to do with the compiler)
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dpgpverify.skip=true"
+BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dgib.disable=true"
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Daether.dependencyCollector.impl=bf -Daether.dependencyCollector.bf.threads=3 -Daether.checksums.algorithms=SHA-1 -Daether.layout.maven2.checksumAlgorithms=SHA-1"
 BUILD_SKIPS="-Dasciidoctor.skip=true -Dmaven.gitcommitid.skip=true"
 [ "$(field no_build_skips)" != true ] || BUILD_SKIPS=""
@@ -368,6 +373,9 @@ measured_build() {
   # the work done: number and size of the class files (ECJ does not print the number of source files it compiles)
   find . "${CLASS_FILES[@]}" -printf '%s\n' \
     | awk '{n++; b+=$1} END{print n+0, b+0}' > "$rd/classes"
+  if [ "$(field ecj_no_class_files)" = true ] && [ "$ECJ_VERSION" != javac ] && [ "$ECJ_VERSION" != merapi ]; then
+    rm -f "$rd/classes"
+  fi
   return $rc
 }
 
@@ -451,6 +459,10 @@ fi
 if [ "$ECJ_VERSION" != javac ] && [ "$ECJ_VERSION" != merapi ] && [ -z "$PATCH" ] && [ -f "$DIR/${SUBDIR:-.}/pom.xml" ] && ! grep -q "Compiling with eclipse" "$LOG" \
     && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
   echo "ecj not used" > "$ROOT/results/$NAME-$LABEL.status"
+fi
+if [ "$ECJ_VERSION" = javac ] && [ -f "$DIR/${SUBDIR:-.}/pom.xml" ] && grep -q "Compiling with eclipse" "$LOG" \
+    && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
+  echo "javac not used" > "$ROOT/results/$NAME-$LABEL.status"
 fi
 if [ "$ECJ_VERSION" = merapi ]; then
   MERAPI_FORKED="$(grep -s -c -v -x -e '-version' -e '-fullversion' "$MERAPI_INVOCATIONS" || true)"
