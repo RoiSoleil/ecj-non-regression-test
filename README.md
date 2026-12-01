@@ -59,8 +59,8 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   process, `run-project.sh` copies the jar of `MERAPI_MAVEN_JAR` (default: `merapi-maven.jar` at the root of this
   repository) into the local Maven repository as `io.github.roisoleil:merapi-maven:HARNESS-SNAPSHOT`, adds
   `--enable-native-access=ALL-UNNAMED` to `MAVEN_OPTS`, and `enable-ecj-maven.py` sets on every
-  `maven-compiler-plugin` `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
-  `forceLegacyJavacApi` to `false`, the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.13.0
+  `maven-compiler-plugin` `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceLegacyJavacApi` to
+  `false` (and no `forceJavacCompilerUse`), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.13.0
   when the plugin is older. `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork
   the `javac` of the JDK. The log counts the compilations (`== Merapi compiled N times: N in the Maven JVM, N in forked
   processes`, from the `Compiling ... with merapi [...]` lines of the plugin) and the compile tasks that still used

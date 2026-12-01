@@ -28,8 +28,8 @@ def load_symbols(profile_path):
     for library in data.get('data', []):
         table = library.get('symbol_table', [])
         addresses = {rva: strings[table[index]['symbol']] for rva, index in library.get('known_addresses', [])}
-        libraries[(library.get('debug_name'), normalized_id(library.get('debug_id', '')))] = addresses
-        libraries.setdefault((library.get('debug_name'), None), addresses)
+        libraries.setdefault((library.get('debug_name'), normalized_id(library.get('debug_id', ''))), {}).update(addresses)
+        libraries.setdefault((library.get('debug_name'), None), {}).update(addresses)
     return libraries
 
 

@@ -33,6 +33,7 @@ kill_lingering() {
   pids="$(lingering)"
   [ -n "$pids" ] || return 0
   echo "samply-record: killing the processes $1: $(echo $pids)" >> "$PROFILE.log"
+  ps -o pid=,args= -p "$(echo $pids | tr ' ' ,)" 2>/dev/null | cut -c1-300 | sed 's/^/samply-record:   /' >> "$PROFILE.log"
   kill -TERM $pids 2>/dev/null
   sleep 2
   pids="$(lingering)"
