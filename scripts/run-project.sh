@@ -311,7 +311,7 @@ BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dformatter.skip=true -Dspring-javaformat.skip
 # pgpverify-maven-plugin asks a key server for the signature of every dependency: a key server that answers 404 failed
 # Dropwizard, with javac too (nothing to do with the compiler)
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dpgpverify.skip=true"
-BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dgib.disable=true"
+BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dgib.disable=true -Dgib.enabled=false"
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Daether.dependencyCollector.impl=bf -Daether.dependencyCollector.bf.threads=3 -Daether.checksums.algorithms=SHA-1 -Daether.layout.maven2.checksumAlgorithms=SHA-1"
 BUILD_SKIPS="-Dasciidoctor.skip=true -Dmaven.gitcommitid.skip=true"
 [ "$(field no_build_skips)" != true ] || BUILD_SKIPS=""

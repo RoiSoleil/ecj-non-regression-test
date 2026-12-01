@@ -30,7 +30,7 @@ label, gives these compiler plugins `javac` back (the ECJ dependencies, the ECJ 
 `-properties <prefs file>` and `failOnWarning`, set for the warnings of ECJ, are removed) and leaves the other poms
 as they are, except for ECJ only arguments that `javac` would reject anyway, so that the label measures `javac`. A `javac` build that still says `Compiling with eclipse` (a remote parent)
 is reported as `javac not used`. The `merapi` label drops the same ECJ only arguments. The incremental builds of
-gitflow-incremental-builder are off for every label (`-Dgib.disable=true`): it found no change and compiled nothing
+gitflow-incremental-builder are off for every label (`-Dgib.disable=true` since its version 3.12, `-Dgib.enabled=false` before): it found no change and compiled nothing
 (TestcontainersSpringBoot). A successful build that produced no class file is flagged `suspect: no classes` in the
 status table, the comparison of the ECJ builds (new compile errors are still a regression; a head build that compiled
 nothing while the released one compiled is a regression too), `perf-compare.py` and the dashboard, and is not counted as compiling nor compared.
