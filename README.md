@@ -83,8 +83,16 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   `core/pom-common.xml`) `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
   `forceLegacyJavacApi` to `false` (a deprecation warning of the plugin, but an inherited `true` would run the
   `javac` of the JDK), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.16.0
-  when the plugin is older than 3.13.0, after the properties of the pom (3.13.0 patches the `module-info.class` with
-  an ASM that fails on Java 25 class files: Slf4j, Oshi). The `-J` options of `compilerArgs`, which `plexus-compiler-javac` ignores in process, go
+  when the plugin is older than 3.11.0, after the properties of the pom, or has no version or one that they do not
+  give (3.16.0 rather than 3.13.0, which patches the `module-info.class` with an ASM that fails on Java 25 class files:
+  Slf4j, Oshi). `merapi-maven` needs `InProcessCompiler` and `JavaxToolsCompiler.newJavaCompiler()` of
+  `plexus-compiler-javac` 2.8.7 (plugin 3.9.0; 3.8.1 says `No such compiler 'merapi'`), and the log counts the
+  compilations with the `Compiling N source files with merapi [...]` lines, which the plugin prints since 3.11.0
+  (MCOMPILER-516; 3.10.1 prints `Compiling N source files to ...`). A newer plugin does not compile like the project's
+  own, which the `javac` label keeps, so a plugin of 3.11.0 or later is kept, and an older one also gets
+  `<showWarnings>false</showWarnings>`, its default until 3.11.0 (MCOMPILER-457), unless the pom (configuration,
+  execution or `maven.compiler.showWarnings`) sets it: `plexus-compiler-javac` then passes `-nowarn`, which hid the
+  `[options]` warnings that fail the `-Werror` of Lambda (plugin 3.3) with 3.16.0. The `-J` options of `compilerArgs`, which `plexus-compiler-javac` ignores in process, go
   to `MAVEN_OPTS` as for ECJ (the `--add-exports`/`--add-opens` of Error Prone: Guava; of processors: Immutables).
   When the project forks the compiler, which then runs in the module directory, the `-A` values that are paths
   relative to it get `${project.basedir}/` (Jasperreports). `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork

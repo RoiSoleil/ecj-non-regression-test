@@ -14,6 +14,8 @@ POM, ECJ_VERSION = sys.argv[1], sys.argv[2]
 PLEXUS_ECLIPSE = "2.15.0"
 COMPILER_PLUGIN = "3.13.0"
 MERAPI_COMPILER_PLUGIN = "3.16.0"
+MERAPI_MINIMUM_COMPILER_PLUGIN = (3, 11, 0)
+SHOW_WARNINGS_BY_DEFAULT = (3, 11, 0)
 MERAPI = ECJ_VERSION == 'merapi'
 JAVAC = ECJ_VERSION == 'javac'
 CHANGED = False
@@ -274,14 +276,30 @@ def add_ecj(plugin):
     if ECJ_ARGS and plugin not in MANAGED:
         add_ecj_args(plugin, configuration)
 
-def recent_compiler_plugin(plugin, recent=COMPILER_PLUGIN, resolved=False):
+def recent_compiler_plugin(plugin, recent=COMPILER_PLUGIN, resolved=False, minimum=(3, 13, 0)):
     version = plugin.find(q('version'))
     if version is None:
         text(plugin, 'version', recent)
-        return
+        return None
     value = resolve((version.text or '').strip()) if resolved else version.text
-    if value and (value.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
+    if not value or value.startswith('${'):
+        if value:
+            version.text = recent
+        return None
+    old = tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3]
+    if old < minimum:
         version.text = recent
+        return old
+    return None
+
+def keep_hidden_warnings(plugin, old):
+    configurations = [child(plugin, 'configuration')] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}")
+    if old is None or old >= SHOW_WARNINGS_BY_DEFAULT or 'maven.compiler.showWarnings' in PROPERTIES:
+        return
+    if any(config.find(q('showWarnings')) is not None for config in configurations):
+        return
+    text(configurations[0], 'showWarnings', 'false')
+    print(f'{POM}: showWarnings false, the default of maven-compiler-plugin {".".join(map(str, old))} (-nowarn)')
 
 def remove_dependencies(plugin, removed):
     dependencies = plugin.find(q('dependencies'))
@@ -397,7 +415,8 @@ def add_merapi(plugin):
         text(dependency, 'groupId', 'io.github.roisoleil')
         text(dependency, 'artifactId', 'merapi-maven')
         text(dependency, 'version', MERAPI_MAVEN_VERSION)
-        recent_compiler_plugin(plugin, MERAPI_COMPILER_PLUGIN, resolved=True)
+        keep_hidden_warnings(plugin, recent_compiler_plugin(plugin, MERAPI_COMPILER_PLUGIN, resolved=True,
+                                                            minimum=MERAPI_MINIMUM_COMPILER_PLUGIN))
         settings = (('compilerId', 'merapi'), ('fork', 'false'), ('executable', MERAPI_JAVAC),
                     ('forceJavacCompilerUse', 'false'), ('forceLegacyJavacApi', 'false'))
     if not MERAPI_FORK:
