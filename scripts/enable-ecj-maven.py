@@ -2,6 +2,7 @@
 """Makes a Maven build compile with ECJ (plexus-compiler-eclipse) by adding the compiler plugin to the root pom.
 
 usage: enable-ecj-maven.py <pom.xml> <ecj version, merapi, or javac>
+       enable-ecj-maven.py <effective pom> ecj-modules: prints the artifactId of every project that compiles with ECJ
 """
 import json
 import os
@@ -21,6 +22,38 @@ ECJ_FLAGS = ('-enableJavadoc', '-preserveAllLocals', '-noExit', '-time', '-progr
              '-genericsignature', '-Xemacs', '-failOnWarning', '--failOnWarning', '-missingNullDefault', '-noImportError', '-showversion')
 ECJ_FLAG_PREFIXES = ('-warn:', '-err:', '-info:', '-nowarn:', '-proceedOnError', '-?:warn')
 ECJ_KEYS = {option[1:] for option in ECJ_VALUE_OPTIONS + ECJ_FLAGS} | {'warn', 'err', 'info', 'proceedOnError'}
+ECJ_COMPILERS = ('eclipse', 'jdt')
+ECJ_DEPENDENCIES = ('ecj', 'tycho-compiler-jdt', 'plexus-compiler-eclipse', 'plexus-compiler-api')
+
+def namespaced(element):
+    namespace = element.tag[1:].partition('}')[0] if element.tag.startswith('{') else ''
+    return lambda tag: f'{{{namespace}}}{tag}' if namespace else tag
+
+def effective_ecj(candidate):
+    eq = namespaced(candidate)
+    default = (candidate.findtext(f"{eq('properties')}/{eq('maven.compiler.compilerId')}") or '').strip()
+    ecj, executions, in_build = default in ECJ_COMPILERS, [], False
+    for plugin in candidate.findall(f"{eq('build')}/{eq('plugins')}/{eq('plugin')}"):
+        if plugin.findtext(eq('artifactId')) != 'maven-compiler-plugin':
+            continue
+        in_build = True
+        compiler = (plugin.findtext(f"{eq('configuration')}/{eq('compilerId')}") or '').strip() or default
+        ecj = compiler in ECJ_COMPILERS
+        for execution in plugin.findall(f"{eq('executions')}/{eq('execution')}"):
+            if ((execution.findtext(f"{eq('configuration')}/{eq('compilerId')}") or '').strip() or compiler) in ECJ_COMPILERS:
+                ecj = True
+                executions.append((execution.findtext(eq('id')) or '').strip())
+    return ecj, executions, in_build
+
+if ECJ_VERSION == 'ecj-modules':
+    try:
+        effective_root = ET.parse(POM).getroot()
+    except (OSError, ET.ParseError) as error:
+        sys.exit(f'{POM}: {error}')
+    for candidate in effective_root.iter():
+        if isinstance(candidate.tag, str) and candidate.tag.rpartition('}')[2] == 'project' and effective_ecj(candidate)[0]:
+            print((candidate.findtext(namespaced(candidate)('artifactId')) or '').strip())
+    sys.exit(0)
 MERAPI_JAVAC = os.environ.get('MERAPI_JAVAC', '')
 if MERAPI and not MERAPI_JAVAC:
     sys.exit('MERAPI_JAVAC must give the javac executable of Merapi')
@@ -99,24 +132,30 @@ def java_level(value):
     match = re.match(r'(?:1\.)?(\d+)', value)
     return int(match.group(1)) if match else None
 
-def effective_compiler_executions():
+def effective_project():
     path = os.environ.get('ECJ_EFFECTIVE_POM')
     if not path or not os.path.isfile(path):
-        return {}
+        return None
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError:
-        return {}
+        return None
     artifact = (project.findtext(q('artifactId')) or '').strip()
     group = (project.findtext(q('groupId')) or project.findtext(f"{q('parent')}/{q('groupId')}") or '').strip()
     candidates = [e for e in root.iter() if isinstance(e.tag, str) and e.tag.rpartition('}')[2] == 'project']
     for candidate in candidates:
-        ens = candidate.tag[1:].partition('}')[0] if candidate.tag.startswith('{') else ''
-        eq = lambda tag, ens=ens: f'{{{ens}}}{tag}' if ens else tag
+        eq = namespaced(candidate)
         if (candidate.findtext(eq('artifactId')) or '').strip() != artifact:
             continue
         if group and (candidate.findtext(eq('groupId')) or '').strip() != group:
             continue
+        return candidate
+    return None
+
+def effective_compiler_executions():
+    candidate = EFFECTIVE_PROJECT
+    if candidate is not None:
+        eq = namespaced(candidate)
         found = {}
         for tag in ('release', 'target', 'source'):
             EFFECTIVE_LEVELS.append(candidate.findtext(f"{eq('properties')}/{eq('maven.compiler.' + tag)}"))
@@ -137,22 +176,22 @@ def effective_compiler_executions():
         return found
     return {}
 
-ECJ_COMPILERS = ('eclipse', 'jdt')
 ECJ_PROPERTY = any(resolve((compiler.text or '').strip()) in ECJ_COMPILERS for compiler in project.iter(q('maven.compiler.compilerId')))
 EFFECTIVE_LEVELS = []
 EFFECTIVE_PROC = []
+EFFECTIVE_PROJECT = effective_project()
 EFFECTIVE_EXECUTIONS = effective_compiler_executions()
+EFFECTIVE_ECJ, EFFECTIVE_ECJ_EXECUTIONS, EFFECTIVE_COMPILER_IN_BUILD = (
+    effective_ecj(EFFECTIVE_PROJECT) if EFFECTIVE_PROJECT is not None else (False, [], False))
+ECJ_NATIVE_BUILD = bool(os.environ.get('ECJ_NATIVE_BUILD'))
 # the compiler plugins of the pluginManagement sections: the ECJ arguments go to the plugins of the builds only
 MANAGED = {plugin for management in project.iter(q('pluginManagement')) for plugin in management.iter(q('plugin'))}
 IN_PROFILES = {plugin for profile in project.iter(q('profile')) for plugin in profile.iter(q('plugin'))}
 
 def add_ecj(plugin):
     """Adds the ECJ dependencies and compilerId to a compiler plugin, keeping its other configuration."""
+    remove_dependencies(plugin, lambda artifact: artifact in ('ecj', 'tycho-compiler-jdt') or artifact.startswith('plexus-compiler-'))
     dependencies = child(plugin, 'dependencies')
-    for dependency in list(dependencies.findall(q('dependency'))):
-        artifact = (dependency.findtext(q('artifactId')) or '').strip()
-        if artifact in ('ecj', 'tycho-compiler-jdt') or artifact.startswith('plexus-compiler-'):
-            dependencies.remove(dependency)
     added = [('org.codehaus.plexus', 'plexus-compiler-eclipse', PLEXUS_ECLIPSE)]
     if not LOMBOK:
         added.append(('org.eclipse.jdt', 'ecj', ECJ_VERSION))
@@ -244,6 +283,12 @@ def recent_compiler_plugin(plugin, recent=COMPILER_PLUGIN, resolved=False):
     if value and (value.startswith('${') or tuple(int(x) for x in re.findall(r'\d+', value)[:3] + [0, 0, 0])[:3] < (3, 13, 0)):
         version.text = recent
 
+def remove_dependencies(plugin, removed):
+    dependencies = plugin.find(q('dependencies'))
+    for dependency in list(dependencies.findall(q('dependency'))) if dependencies is not None else []:
+        if removed((dependency.findtext(q('artifactId')) or '').strip()):
+            dependencies.remove(dependency)
+
 def ecj_native(plugin):
     compilers = [resolve((compiler.text or '').strip()) for compiler in plugin.iter(q('compilerId'))]
     return any(compiler in ECJ_COMPILERS for compiler in compilers) or (not compilers and ECJ_PROPERTY)
@@ -306,36 +351,48 @@ def no_ecj_warnings(plugin):
             config.remove(fail)
     text(configuration, 'failOnWarning', 'false')
 
+def javac_executions(plugin):
+    for execution_id in EFFECTIVE_ECJ_EXECUTIONS:
+        executions = child(plugin, 'executions')
+        execution = next((e for e in executions.findall(q('execution')) if (e.findtext(q('id')) or '').strip() == execution_id), None)
+        if execution is None:
+            execution = ET.SubElement(executions, q('execution'))
+            text(execution, 'id', execution_id)
+        configuration = child(execution, 'configuration')
+        for tag, value in (('compilerId', 'javac'), ('failOnWarning', 'false')):
+            for old in configuration.findall(q(tag)):
+                configuration.remove(old)
+            text(configuration, tag, value)
+
 def add_javac(plugin):
     global CHANGED
-    if ecj_native(plugin):
+    if ecj_native(plugin) or EFFECTIVE_ECJ:
         CHANGED = True
-        dependencies = plugin.find(q('dependencies'))
-        for dependency in list(dependencies) if dependencies is not None else []:
-            artifact = (dependency.findtext(q('artifactId')) or '').strip()
-            if artifact in ('ecj', 'tycho-compiler-jdt', 'plexus-compiler-eclipse', 'plexus-compiler-api'):
-                dependencies.remove(dependency)
+        remove_dependencies(plugin, ECJ_DEPENDENCIES.__contains__)
         for compiler in plugin.iter(q('compilerId')):
-            if resolve((compiler.text or '').strip()) in ECJ_COMPILERS:
+            value = resolve((compiler.text or '').strip())
+            if value in ECJ_COMPILERS or (EFFECTIVE_ECJ and value.startswith('${')):
                 compiler.text = 'javac'
         no_ecj_warnings(plugin)
         print(f'{POM}: compiler plugin of ECJ changed to javac')
+    elif ECJ_NATIVE_BUILD:
+        CHANGED = True
+        no_ecj_warnings(plugin)
+        print(f'{POM}: failOnWarning off: a pom of the build compiles with ECJ and the effective pom failed')
     if drop_ecj_args(plugin):
         CHANGED = True
 
 def add_merapi(plugin):
     if ecj_native(plugin):
         no_ecj_warnings(plugin)
+        remove_dependencies(plugin, ECJ_DEPENDENCIES.__contains__)
     drop_ecj_args(plugin)
     configuration = child(plugin, 'configuration')
     if MERAPI_FORK:
         settings = (('compilerId', 'javac'), ('fork', 'true'), ('executable', MERAPI_JAVAC))
     else:
+        remove_dependencies(plugin, lambda artifact: artifact in ('ecj', 'tycho-compiler-jdt', 'merapi-maven') or artifact.startswith('plexus-compiler-'))
         dependencies = child(plugin, 'dependencies')
-        for dependency in list(dependencies.findall(q('dependency'))):
-            artifact = (dependency.findtext(q('artifactId')) or '').strip()
-            if artifact in ('ecj', 'tycho-compiler-jdt', 'merapi-maven') or artifact.startswith('plexus-compiler-'):
-                dependencies.remove(dependency)
         dependency = ET.SubElement(dependencies, q('dependency'))
         text(dependency, 'groupId', 'io.github.roisoleil')
         text(dependency, 'artifactId', 'merapi-maven')
@@ -536,6 +593,17 @@ if JAVAC:
         if resolve((compiler.text or '').strip()) in ECJ_COMPILERS:
             compiler.text = 'javac'
             CHANGED = True
+    if EFFECTIVE_ECJ and EFFECTIVE_COMPILER_IN_BUILD:
+        plugins = child(build, 'plugins')
+        plugin = (compiler_plugins(plugins) or [new_compiler(plugins)])[0]
+        configuration = child(plugin, 'configuration')
+        for old in configuration.findall(q('compilerId')):
+            configuration.remove(old)
+        text(configuration, 'compilerId', 'javac')
+        no_ecj_warnings(plugin)
+        javac_executions(plugin)
+        CHANGED = True
+        print(f'{POM}: the effective pom compiles with ECJ: compiler plugin of the build set to javac')
     if not CHANGED:
         sys.exit(0)
     if not had_build and len(build) == 0:

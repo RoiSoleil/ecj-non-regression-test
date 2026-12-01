@@ -23,13 +23,21 @@ Update the pins in a pull request.
 
 ## Performance: javac against ECJ
 
-Every project is also built untouched with the JDK's `javac` (label `javac`, no ECJ, no patch), except a project that
-compiles with ECJ itself (a `maven-compiler-plugin` whose `compilerId`, or `maven.compiler.compilerId`, is `eclipse`:
-Jgit's `ecj` profile, active by default, Sqlancer): `enable-ecj-maven.py <pom> javac`, run on every pom of the javac
-label, gives these compiler plugins `javac` back (the ECJ dependencies, the ECJ only arguments such as
-`-properties <prefs file>` and `failOnWarning`, set for the warnings of ECJ, are removed) and leaves the other poms
-as they are, except for ECJ only arguments that `javac` would reject anyway, so that the label measures `javac`. A `javac` build that still says `Compiling with eclipse` (a remote parent)
-is reported as `javac not used`. The `merapi` label drops the same ECJ only arguments. The incremental builds of
+Every project is also built with the JDK's `javac` (label `javac`, no ECJ, no patch). Its poms are not quite untouched:
+`enable-ecj-maven.py <pom> javac` runs on every `pom*.xml`, like the `merapi` label (the parents and modules of other
+names too, Jasperreports's `core/pom-common.xml`; the two labels are compared with each other, so they rewrite the same
+poms, while the ECJ labels only rewrite the `pom.xml` files), and gives `javac` back to the compiler plugins that compile
+with ECJ themselves: a `maven-compiler-plugin` whose `compilerId`, or `maven.compiler.compilerId`, is `eclipse`, in the
+pom or in its effective configuration (`help:effective-pom`, as for the ECJ labels: a `compilerId` that a parent, its
+`pluginManagement` or a property gives; Jgit's `ecj` profile, active by default, Sqlancer). These plugins lose their
+ECJ dependencies (`ecj`, `plexus-compiler-eclipse`, a pinned `plexus-compiler-api`), their ECJ only arguments such as
+`-properties <prefs file>` and `failOnWarning`, set for the warnings of ECJ; a module that inherits ECJ gets a compiler
+plugin with `javac` and `failOnWarning` false, for its executions too. When the effective pom fails, `failOnWarning`
+is turned off in every compiler plugin of a build whose poms give `eclipse` (or a property) as `compilerId`. The other
+poms only lose the ECJ only arguments, which `javac` would reject anyway, so that the label measures `javac`. A `javac`
+build whose effective pom, computed again after the rewrite, still compiles with ECJ (a remote parent), or that says
+`Compiling with eclipse` (maven-compiler-plugin 3.11.0 and later only: the older ones do not name the compiler), is
+reported as `javac not used`. The `merapi` label drops the same ECJ only arguments. The incremental builds of
 gitflow-incremental-builder are off for every label (`-Dgib.disable=true` since its version 3.12, `-Dgib.enabled=false` before): it found no change and compiled nothing
 (TestcontainersSpringBoot). A successful build that produced no class file is flagged `suspect: no classes` in the
 status table, the comparison of the ECJ builds (new compile errors are still a regression; a head build that compiled
@@ -56,7 +64,7 @@ The Java Flight Recording (head run, about 1 % overhead) keeps the last measured
 ## Merapi
 
 [Merapi](https://github.com/RoiSoleil/merapi) is a Java compiler written in Rust that accepts the command line of
-`javac`. The label `merapi` builds a project untouched, like `javac`, except that the compiler is Merapi: Maven builds
+`javac`. The label `merapi` builds a project like `javac`, except that the compiler is Merapi: Maven builds
 run it in the Maven JVM through its Maven integration (the `merapi` compilerId of `io.github.roisoleil:merapi-maven`),
 as the `javac` label runs `javac` in process through `javax.tools`; Gradle builds and the JDK project fork it. It is
 the real-world test of Merapi and `python3 scripts/perf-compare.py results javac merapi` compares it

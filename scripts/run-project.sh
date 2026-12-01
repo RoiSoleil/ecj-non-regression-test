@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds one project with a given ECJ and records the status and the compile errors.
 # usage: run-project.sh <project name> <label> <ecj version in the local Maven repository, or "javac">
-# With the version "javac" the project is built untouched with the running JDK's javac (no ECJ, no patch): it is the
-# reference for the performance comparison (scripts/perf-compare.py).
+# With the version "javac" the project is built with the running JDK's javac, no ECJ, no patch (its own ECJ compiler
+# plugins get javac back: enable-ecj-maven.py <pom> javac): it is the reference for the performance comparison (scripts/perf-compare.py).
 # The project is described in projects.json (url, ref, cmd, optional patch).
 set -uo pipefail
 
@@ -40,7 +40,7 @@ fi
 
 rm -rf "$DIR"
 # the next projects of the job need the disk space, also after an early exit (clone or patch failed)
-trap 'cd "$ROOT" && rm -rf "$DIR" "$DIR.jvm-args" "$DIR.effective-pom.xml" "$DIR.effective-start" "$DIR.attempt-start" "$DIR.merapi-jdk" "$DIR.merapi-invocations"' EXIT
+trap 'cd "$ROOT" && rm -rf "$DIR" "$DIR.jvm-args" "$DIR.effective-pom.xml" "$DIR.effective-pom-javac.xml" "$DIR.effective-start" "$DIR.attempt-start" "$DIR.merapi-jdk" "$DIR.merapi-invocations"' EXIT
 if [ -n "$URL" ]; then
   git init -q "$DIR"
   git -C "$DIR" remote add origin "$URL"
@@ -142,7 +142,7 @@ fi
 cd "$DIR/${SUBDIR:-.}"
 
 if [ "$ECJ_VERSION" = javac ] || [ "$ECJ_VERSION" = merapi ]; then
-  : # untouched project: javac is the default compiler of every build
+  : # no patch: javac is the default compiler of every build, and the poms are rewritten below
 elif [ -n "$PATCH" ] && [ -f "$ROOT/patches/$PATCH" ]; then
   # hand written patches name the ECJ version SNAPSHOT
   sed -e "s/<version>SNAPSHOT<\/version>/<version>$ECJ_VERSION<\/version>/" -e "s/@ECJ_VERSION@/$ECJ_VERSION/" "$ROOT/patches/$PATCH" > "$DIR/ecj.patch"
@@ -207,8 +207,18 @@ if [ "$ECJ_VERSION" != javac ] && [ "$ECJ_VERSION" != merapi ] && { grep -rlq --
 fi
 export ECJ_LOMBOK="${CP_AGENT:+1}"
 export ECJ_JVM_ARGS_FILE="$DIR.jvm-args"
-rm -f "$ECJ_JVM_ARGS_FILE" "$DIR.effective-pom.xml"
+rm -f "$ECJ_JVM_ARGS_FILE" "$DIR.effective-pom.xml" "$DIR.effective-pom-javac.xml"
 export ECJ_EFFECTIVE_POM=""
+JAVAC_NOT_USED=""
+effective_pom() {
+  local effective_args rc=0
+  effective_args=$(grep -oE '(^| )(-(P|D)[^ ]+|(-f|--file) [^ ]+)' <<<"$CMD" | tr '\n' ' ')
+  touch "$DIR.effective-start"
+  MAVEN_OPTS="${MAVEN_OPTS:-} -Xmx3g" timeout 300 mvn -B -q $REPO_ARGS $effective_args -Dsort.skip=true -Dgib.disable=true -Dgib.enabled=false -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=15000 -Daether.connector.http.retryHandler.serviceUnavailable=429,503 help:effective-pom -Doutput="$1" >>"$LOG" 2>&1 || rc=1
+  find "$HOME/.m2/repository" -newer "$DIR.effective-start" \( -name '*.lastUpdated' -o -name 'resolver-status.properties' \) -delete 2>/dev/null
+  rm -f "$DIR.effective-start"
+  return $rc
+}
 if [ "$ECJ_VERSION" = merapi ]; then
   find . -name 'pom*.xml' -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
     python3 "$ROOT/scripts/enable-ecj-maven.py" "$pom" merapi >>"$LOG" 2>&1
@@ -220,19 +230,30 @@ if [ "$ECJ_VERSION" = merapi ]; then
     mv -f "$MERAPI_INIT_SCRIPT.$$" "$MERAPI_INIT_SCRIPT"
   fi
 elif [ "$ECJ_VERSION" = javac ]; then
+  if [ -f pom.xml ]; then
+    if effective_pom "$DIR.effective-pom.xml"; then
+      ECJ_EFFECTIVE_POM="$DIR.effective-pom.xml"
+    else
+      echo "== effective pom failed: the compiler plugins inherited from remote parents keep ECJ" >>"$LOG"
+      if grep -rqE --include='pom*.xml' --exclude-dir=src --exclude-dir=target '<(compilerId|maven\.compiler\.compilerId)>\s*(eclipse|jdt|\$\{)' .; then
+        export ECJ_NATIVE_BUILD=1
+      fi
+    fi
+  fi
   find . -name 'pom*.xml' -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
     python3 "$ROOT/scripts/enable-ecj-maven.py" "$pom" javac >>"$LOG" 2>&1
   done
+  if [ -n "$ECJ_EFFECTIVE_POM" ] && [ -n "$(python3 "$ROOT/scripts/enable-ecj-maven.py" "$ECJ_EFFECTIVE_POM" ecj-modules 2>>"$LOG")" ] \
+      && effective_pom "$DIR.effective-pom-javac.xml"; then
+    JAVAC_NOT_USED="$(python3 "$ROOT/scripts/enable-ecj-maven.py" "$DIR.effective-pom-javac.xml" ecj-modules 2>>"$LOG" | tr '\n' ' ')"
+    [ -z "$JAVAC_NOT_USED" ] || echo "== the effective pom still compiles with ECJ: $JAVAC_NOT_USED" >>"$LOG"
+  fi
 elif ! { [ -n "$PATCH" ] && [ -f "$ROOT/patches/$PATCH" ]; } && [ -f pom.xml ]; then
-  EFFECTIVE_ARGS=$(grep -oE '(^| )(-(P|D)[^ ]+|(-f|--file) [^ ]+)' <<<"$CMD" | tr '\n' ' ')
-  touch "$DIR.effective-start"
-  if MAVEN_OPTS="${MAVEN_OPTS:-} -Xmx3g" timeout 300 mvn -B -q $REPO_ARGS $EFFECTIVE_ARGS -Dsort.skip=true -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=15000 -Daether.connector.http.retryHandler.serviceUnavailable=429,503 help:effective-pom -Doutput="$DIR.effective-pom.xml" >>"$LOG" 2>&1; then
+  if effective_pom "$DIR.effective-pom.xml"; then
     ECJ_EFFECTIVE_POM="$DIR.effective-pom.xml"
   else
     echo "== effective pom failed: the compiler arguments of remote parents are not cleaned" >>"$LOG"
   fi
-  find "$HOME/.m2/repository" -newer "$DIR.effective-start" \( -name '*.lastUpdated' -o -name 'resolver-status.properties' \) -delete 2>/dev/null
-  rm -f "$DIR.effective-start"
   # every pom: the modules do not always inherit from the root pom
   find . -name pom.xml -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
     python3 "$ROOT/scripts/enable-ecj-maven.py" "$pom" "$ECJ_VERSION" >>"$LOG" 2>&1
@@ -460,7 +481,7 @@ if [ "$ECJ_VERSION" != javac ] && [ "$ECJ_VERSION" != merapi ] && [ -z "$PATCH" 
     && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
   echo "ecj not used" > "$ROOT/results/$NAME-$LABEL.status"
 fi
-if [ "$ECJ_VERSION" = javac ] && [ -f "$DIR/${SUBDIR:-.}/pom.xml" ] && grep -q "Compiling with eclipse" "$LOG" \
+if [ "$ECJ_VERSION" = javac ] && [ -f "$DIR/${SUBDIR:-.}/pom.xml" ] && { [ -n "$JAVAC_NOT_USED" ] || grep -q "Compiling with eclipse" "$LOG"; } \
     && [ "$(cat "$ROOT/results/$NAME-$LABEL.status")" != "download failed" ]; then
   echo "javac not used" > "$ROOT/results/$NAME-$LABEL.status"
 fi

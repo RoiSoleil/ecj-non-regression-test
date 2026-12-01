@@ -230,7 +230,7 @@ tbody th {{ font-weight:600; }}
 @media (max-width:560px) {{ .line,.axislabels {{ grid-template-columns:96px 1fr 48px; }} }}
 </style></head><body><main>
 <h1>javac against {NAME}</h1>
-<p class="sub">Each project is built untouched with javac and with the {NAME} <code>{html.escape(ecj)}</code>; builds are measured after a warm-up build (median of 3 for the short ones).</p>
+<p class="sub">Each project is built with javac (its own ECJ compiler plugins switched to javac) and with the {NAME} <code>{html.escape(ecj)}</code>; builds are measured after a warm-up build (median of 3 for the short ones).</p>
 <div class="stats">
   <div class="stat j"><b>{wins["javac"]}</b><span>projects where javac is faster</span></div>
   <div class="stat e"><b>{wins["ECJ"]}</b><span>projects where {NAME} is faster</span></div>

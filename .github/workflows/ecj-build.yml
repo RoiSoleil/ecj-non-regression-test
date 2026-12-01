@@ -175,7 +175,7 @@ jobs:
           RUN_TESTS: ${{ inputs.tests == 'all' && 'all' || (inputs.bytecode != '' && inputs.prefix == 'confirm' && '1' || '') }}
         run: |
           VERSION="$BASELINE"
-          [ "$LABEL" != javac ] || VERSION=javac   # untouched project, built with the JDK's javac
+          [ "$LABEL" != javac ] || VERSION=javac   # no ECJ, no patch: built with the JDK's javac
           [ "$LABEL" != head ] || VERSION=HEAD-SNAPSHOT
           [ "$LABEL" != merapi ] || VERSION=merapi
           export LABEL VERSION JFR CLASS_DIGESTS KEEP_CLASSES_LISTS RUN_TESTS
