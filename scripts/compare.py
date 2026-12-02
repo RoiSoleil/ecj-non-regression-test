@@ -37,6 +37,8 @@ options = parser.parse_args()
 results, baseline, head, confirm = pathlib.Path(options.results), options.baseline, options.head, options.confirm
 TESTED = ('success', 'build failed')
 DOWNLOAD_FAILED = 'download failed'
+NO_CLASSES = 'success (suspect: no classes)'
+BUILT = TESTED + (NO_CLASSES,)
 KNOWN = {entry['project']: entry for entry in
          json.loads((pathlib.Path(__file__).resolve().parent.parent / 'known-regressions.json').read_text())}
 CRASH = re.compile(r'Unknown source: java\.lang\.\w+(Exception|Error)|internal compiler error')
@@ -70,9 +72,21 @@ def known(name, result, logs):
         return entry['issue'] if any(pattern.search(line) for line in log) else None
 
 
+def no_classes(directory, name, label):
+    path = directory / f'{name}-{label}.metrics'
+    try:
+        return json.loads(path.read_text()).get('classes') == 0
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def verdict(directory, name):
     status_head = (read(directory, name, head, 'status') or ['missing'])[0]
     status_base = (read(directory, name, baseline, 'status') or ['missing'])[0]
+    if status_head == 'success' and no_classes(directory, name, head):
+        status_head = NO_CLASSES
+    if status_base == 'success' and no_classes(directory, name, baseline):
+        status_base = NO_CLASSES
     errors_head = set(read(directory, name, head, 'errors') or [])
     errors_base = set(read(directory, name, baseline, 'errors') or [])
     new = sorted(errors_head - errors_base)
@@ -107,13 +121,14 @@ if options.suspects:
 regressions = 0
 rows, details, not_reproduced, unconfirmed, base_crashes, known_regressions = [], [], [], [], [], []
 confirmation, known_issues = {}, {}
+no_class_projects = []
 for name in names:
     first = verdict(results, name)
     current = first
     note = ''
     if confirm and lost(first) and not first[-1]:
         second = verdict(confirm / 'results', name)
-        if second[0] in TESTED and second[1] in TESTED:
+        if second[0] in BUILT and second[1] in BUILT:
             confirmation[name] = 'built again'
             note = ' (built again: a first build was not tested)'
             current = second
@@ -121,8 +136,8 @@ for name in names:
         second = verdict(confirm / 'results', name)
         # a second build counts only when both compilers built (or failed to build) the project, and, when the first
         # baseline build ran, with the same status: a second baseline that the runner broke proves nothing
-        valid = (second[0] in TESTED and second[1] in TESTED
-                 and (second[0] == first[0] or first[0] not in TESTED))
+        valid = (second[0] in BUILT and second[1] in BUILT
+                 and (second[0] == first[0] or first[0] not in BUILT))
         if not valid:
             confirmation[name] = 'no valid second build'
             note = ' (no valid second build)'
@@ -153,7 +168,13 @@ for name in names:
         base_crashes.append(name)
         if not regression and not issue:
             confirmation[name] = 'baseline crashed'
+    suspect = [label for label, status in ((baseline, status_base), (head, status_head)) if status == NO_CLASSES]
+    suspect += [f'{label} in the first build' for label, status in ((baseline, first[0]), (head, first[1]))
+                if current is not first and status == NO_CLASSES and label not in suspect]
+    if suspect:
+        no_class_projects.append(name)
     mark = ('❌' if regression else f'⚠️ [known]({issue})' if issue else '⚠️ not reproduced' if name in not_reproduced
+            else f'⚠️ suspect: no classes ({", ".join(suspect)})' if suspect
             else '⚠️ not tested' if untested else '⚠️ baseline crashed' if base_crashed else '✅')
     rows.append(f'| {name} | {status_base} | {status_head} | {len(errors_base)} | {len(errors_head)} | {len(new)} | {len(fixed)} | {mark}{note if regression else ""} |')
     for title, lines in (('New errors', new), ('Errors that disappeared', fixed)):
@@ -175,6 +196,9 @@ if base_crashes:
           f'{", ".join(base_crashes)}\n')
 if unconfirmed:
     print(f'{len(unconfirmed)} suspect project(s) without a valid second build (they stay regressions): {", ".join(unconfirmed)}\n')
+if no_class_projects:
+    print(f'{len(no_class_projects)} project(s) whose successful build produced no class files (suspect: it compiled '
+          f'nothing): {", ".join(no_class_projects)}\n')
 print('| Project | Baseline | Head | Errors baseline | Errors head | New | Gone | |')
 print('|---|---|---|---|---|---|---|---|')
 print('\n'.join(rows))

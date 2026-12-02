@@ -114,6 +114,10 @@ def javac_fails_too(labels):
         and any(labels.get(label) and labels[label]['status'] == 'build failed' for label in ('baseline', 'head'))
 
 
+def no_classes(data, exempt=False):
+    return not exempt and data['status'] == 'success' and (data['metrics'] or {}).get('classes') == 0
+
+
 def is_tested(status):
     # anything but success or a failing build (clone failed, patch failed, ecj not used...) means not tested
     return status in ('success', 'build failed')
@@ -350,19 +354,21 @@ def main():
         base, head = labels['baseline'], labels['head']
         new = fixed = []
         regression = False
+        ecj_exempt = bool(definitions.get(name, {}).get('ecj_no_class_files'))
         # a project that could not be tested (clone, patch, ECJ not used...) with one of them says nothing about ECJ
         tested = all(labels[label] and is_tested(labels[label]['status']) for label in ('baseline', 'head'))
         if tested:
             errors_base, errors_head = set(base['errors']), set(head['errors'])
             new = sorted(errors_head - errors_base)
             fixed = sorted(errors_base - errors_head)
-            regression = bool(new) or (base['status'] == 'success' and head['status'] != 'success')
+            regression = bool(new) or (base['status'] == 'success' and not no_classes(base, ecj_exempt)
+                                       and (head['status'] != 'success' or no_classes(head, ecj_exempt)))
             # the verdict of the second builds of the suspect projects (scripts/compare.py --confirm), which decides the
             # run: a regression that they did not show is no regression of the run either
             if regression and (confirmation.get(name) in ('not reproduced', 'baseline crashed') or name in known):
                 regression = False
             regressions += regression
-            fixes += bool(fixed) and not new
+            fixes += bool(fixed) and not new and not no_classes(head, ecj_exempt)
         inconclusive = DOWNLOAD_FAILED if any(labels[label] and labels[label]['status'] == DOWNLOAD_FAILED for label in ('baseline', 'head')) else ''
         inconclusive_count += bool(inconclusive)
         hint = 'javac fails too' if javac_fails_too(labels) else ''
@@ -375,7 +381,10 @@ def main():
                 totals[label]['missing'] += 1
                 continue
             status = data['status']
-            if status == 'success':
+            suspect = no_classes(data, ecj_exempt and label not in ('javac', 'merapi'))
+            if suspect:
+                totals[label]['other'] += 1
+            elif status == 'success':
                 totals[label]['success'] += 1
             elif status == DOWNLOAD_FAILED:
                 totals[label]['inconclusive'] += 1
@@ -427,6 +436,7 @@ def main():
             metrics = data['metrics'] or {}
             summary_labels[label] = {
                 'status': status, 'errors': len(data['errors']),
+                **({'suspect': 'no classes'} if suspect else {}),
                 **({'inconclusive': DOWNLOAD_FAILED} if status == DOWNLOAD_FAILED and label != 'javac' else {}),
                 **({'hint': hint} if hint and label != 'javac' and status == 'build failed' else {}),
                 'metrics': {key: metrics[key] for key in METRICS if key in metrics},
@@ -457,13 +467,13 @@ def main():
         test_regressions += test_verdict == 'regression'
         # a project that javac compiles and the head ECJ does not: its probable cause (scripts/causes.py)
         cause = ''
-        if labels.get('javac') and labels['javac']['status'] == 'success' and head and head['status'] == 'build failed':
+        if labels.get('javac') and labels['javac']['status'] == 'success' and not no_classes(labels['javac']) and head and head['status'] == 'build failed':
             cause = causes.cause('\n'.join(head['errors']), log_text(name, 'head'))
             cause_counts[cause] = cause_counts.get(cause, 0) + 1
         # performance: only builds that succeeded and were measured say something
         def perf(label):
             data = summary_labels.get(label)
-            if data and data['status'] == 'success' and data['measured'] and data['metrics'].get('wall_s'):
+            if data and data['status'] == 'success' and not data.get('suspect') and data['measured'] and data['metrics'].get('wall_s'):
                 return data['metrics']
             return None
         javac_metrics, head_metrics, base_metrics = perf('javac'), perf('head'), perf('baseline')
@@ -578,7 +588,7 @@ def main():
             'run': run_id, 'date': options.date, 'partial': partial, 'ecj': options.ecj_sha,
             'inconclusive': item['inconclusive'], 'hint': item['hint'],
             'labels': {label: {'status': data['status'], 'errors': data['errors'],
-                               **{key: data[key] for key in ('inconclusive', 'hint') if data.get(key)},
+                               **{key: data[key] for key in ('inconclusive', 'hint', 'suspect') if data.get(key)},
                                **{key: data['metrics'].get(key) for key in HISTORY_METRICS}}
                        for label, data in item['labels'].items()},
         })

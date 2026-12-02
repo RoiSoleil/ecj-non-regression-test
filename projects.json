@@ -4,7 +4,8 @@
     "url": "",
     "ref": "",
     "cmd": "bash $ROOT/scripts/compile-jdk.sh",
-    "jdk": "25"
+    "jdk": "25",
+    "ecj_no_class_files": true
   },
   {
     "name": "ApacheCommonsIO",

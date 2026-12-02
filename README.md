@@ -23,7 +23,27 @@ Update the pins in a pull request.
 
 ## Performance: javac against ECJ
 
-Every project is also built untouched with the JDK's `javac` (label `javac`, no ECJ, no patch). Every build runs
+Every project is also built with the JDK's `javac` (label `javac`, no ECJ, no patch). Its poms are not quite untouched:
+`enable-ecj-maven.py <pom> javac` runs on every `pom*.xml`, like the `merapi` label (the parents and modules of other
+names too, Jasperreports's `core/pom-common.xml`; the two labels are compared with each other, so they rewrite the same
+poms, while the ECJ labels only rewrite the `pom.xml` files), and gives `javac` back to the compiler plugins that compile
+with ECJ themselves: a `maven-compiler-plugin` whose `compilerId`, or `maven.compiler.compilerId`, is `eclipse`, in the
+pom or in its effective configuration (`help:effective-pom`, as for the ECJ labels: a `compilerId` that a parent, its
+`pluginManagement` or a property gives; Jgit's `ecj` profile, active by default, Sqlancer). These plugins lose their
+ECJ dependencies (`ecj`, `plexus-compiler-eclipse`, a pinned `plexus-compiler-api`), their ECJ only arguments such as
+`-properties <prefs file>` and `failOnWarning`, set for the warnings of ECJ; a module that inherits ECJ gets a compiler
+plugin with `javac` and `failOnWarning` false, for its executions too. When the effective pom fails, `failOnWarning`
+is turned off in every compiler plugin of a build whose poms give `eclipse` (or a property) as `compilerId`. The other
+poms only lose the ECJ only arguments, which `javac` would reject anyway, so that the label measures `javac`. A `javac`
+build that says `Compiling with eclipse` is reported as `javac not used` (maven-compiler-plugin 3.11.0 and later only:
+the older ones do not name the compiler); when the effective pom, computed again after the rewrite, still compiles
+with ECJ (a remote parent), the log says so (`== the effective pom still compiles with ECJ after the rewrite`). The `merapi` label drops the same ECJ only arguments. The incremental builds of
+gitflow-incremental-builder are off for every label (`-Dgib.disable=true` since its version 3.12, `-Dgib.enabled=false` before): it found no change and compiled nothing
+(TestcontainersSpringBoot). A successful build that produced no class file is flagged `suspect: no classes` in the
+status table, the comparison of the ECJ builds (new compile errors are still a regression; a head build that compiled
+nothing while the released one compiled is a regression too), `perf-compare.py` and the dashboard, and is not counted as compiling nor compared.
+The ECJ builds of the JDK project write no class file on purpose (`-d none`): `"ecj_no_class_files": true` in
+`projects.json` leaves the count out of their metrics. Every build runs
 once, with `-Xms4g -Xmx4g -XX:+UseG1GC`: there is no warm-up build, so the wall time includes the download of the
 dependencies, unless the project keeps its `~/.m2` between the runs (`"cache_m2": true` in `projects.json`; the caches
 of a repository are limited to 10 GB, so only the projects with the longest downloads ask for it). The compile time is
@@ -44,7 +64,7 @@ The Java Flight Recording (head run, about 1 % overhead) keeps the last measured
 ## Merapi
 
 [Merapi](https://github.com/RoiSoleil/merapi) is a Java compiler written in Rust that accepts the command line of
-`javac`. The label `merapi` builds a project untouched, like `javac`, except that the compiler is Merapi: Maven builds
+`javac`. The label `merapi` builds a project like `javac`, except that the compiler is Merapi: Maven builds
 run it in the Maven JVM through its Maven integration (the `merapi` compilerId of `io.github.roisoleil:merapi-maven`),
 as the `javac` label runs `javac` in process through `javax.tools`; Gradle builds and the JDK project fork it. It is
 the real-world test of Merapi and `python3 scripts/perf-compare.py results javac merapi` compares it
@@ -63,8 +83,17 @@ fail with "... is not implemented yet" errors, so the label is off by default an
   `core/pom-common.xml`) `<compilerId>merapi</compilerId>`, `<fork>false</fork>`, `forceJavacCompilerUse` and
   `forceLegacyJavacApi` to `false` (a deprecation warning of the plugin, but an inherited `true` would run the
   `javac` of the JDK), the plugin dependency (instead of the `plexus-compiler-*` ones) and version 3.16.0
-  when the plugin is older than 3.13.0, after the properties of the pom (3.13.0 patches the `module-info.class` with
-  an ASM that fails on Java 25 class files: Slf4j, Oshi). The `-J` options of `compilerArgs`, which `plexus-compiler-javac` ignores in process, go
+  when the plugin is older than 3.11.0, after the properties of the pom or, when it has no version or one that they do
+  not give, after the effective pom (`help:effective-pom`, computed for this label too; 3.16.0 when it is unknown) (3.16.0 rather than 3.13.0, which patches the `module-info.class` with an ASM that fails on Java 25 class files:
+  Slf4j, Oshi). Checked with 3.11.0 and 3.12.1: the native library of Merapi is loaded (and `forceLegacyJavacApi`, which
+  these versions do not know, only gives a warning). `merapi-maven` needs `InProcessCompiler` and `JavaxToolsCompiler.newJavaCompiler()` of
+  `plexus-compiler-javac` 2.8.7 (plugin 3.9.0; 3.8.1 says `No such compiler 'merapi'`), and the log counts the
+  compilations with the `Compiling N source files with merapi [...]` lines, which the plugin prints since 3.11.0
+  (MCOMPILER-516; 3.10.1 prints `Compiling N source files to ...`). A newer plugin does not compile like the project's
+  own, which the `javac` label keeps, so a plugin of 3.11.0 or later is kept, and an older one also gets
+  `<showWarnings>false</showWarnings>`, its default until 3.11.0 (MCOMPILER-457), unless the pom (configuration,
+  execution or `maven.compiler.showWarnings`) sets it: `plexus-compiler-javac` then passes `-nowarn`, which hid the
+  `[options]` warnings that fail the `-Werror` of Lambda (plugin 3.3) with 3.16.0. The `-J` options of `compilerArgs`, which `plexus-compiler-javac` ignores in process, go
   to `MAVEN_OPTS` as for ECJ (the `--add-exports`/`--add-opens` of Error Prone: Guava; of processors: Immutables).
   When the project forks the compiler, which then runs in the module directory, the `-A` values that are paths
   relative to it get `${project.basedir}/` (Jasperreports). `<executable>` is still the wrapper below: a toolchain would otherwise make the plugin fork
