@@ -123,7 +123,7 @@
     "name": "Netty",
     "url": "https://github.com/netty/netty.git",
     "ref": "19e950b3eb58b6b69785b80e9a4497d509e15d08",
-    "cmd": "mvn -B -fae install -DskipTests -pl '!testsuite-jpms' -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true"
+    "cmd": "mvn -B -fae install -DskipTests -pl '!testsuite-jpms' -Drevapi.skip=true -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true"
   },
   {
     "name": "ApacheMaven",
