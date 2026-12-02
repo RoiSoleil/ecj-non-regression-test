@@ -359,6 +359,9 @@ def without_ecj_tokens(tokens, drop_value=False):
             kept.append(token)
     return kept, drop_value
 
+def text_only(args):
+    return not any(isinstance(arg.tag, str) for arg in args) and bool((args.text or '').strip())
+
 def drop_ecj_args(plugin):
     dropped = False
     for arguments in plugin.iter(q('compilerArguments')):
@@ -368,6 +371,8 @@ def drop_ecj_args(plugin):
                 dropped = True
                 print(f'{POM}: ECJ argument dropped: -{entry.tag.rpartition("}")[2]} {(entry.text or "").strip()}')
     for args in plugin.iter(q('compilerArgs')):
+        if text_only(args):
+            continue
         drop_value = False
         for arg in list(args):
             if not isinstance(arg.tag, str):
@@ -493,6 +498,8 @@ def override_effective_args(plugin, level):
             text(args, 'arg', value)
 
 def move_jvm_args(args):
+    if text_only(args):
+        return
     jvm_option = None
     for arg in list(args):
         if not isinstance(arg.tag, str):
@@ -535,6 +542,8 @@ def basedir_processor_options(args):
 
 def clean_compiler_args(args, level=None):
     """Adapts a compilerArgs list to the ECJ batch compiler, which rejects the javac only options."""
+    if text_only(args):
+        return
     drop_value = False
     jvm_option = None
     for arg in list(args):
