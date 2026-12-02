@@ -1,5 +1,9 @@
 # ECJ non-regression test
 
+<!-- bmc-badge:start -->
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/heliosgillr)
+<!-- bmc-badge:end -->
+
 Compiles real open source projects with the latest `eclipse.jdt.core` compiler (ECJ, built from `master`) and with the
 last released ECJ, and reports the compile errors that only the new compiler gives. It catches the regressions that
 the compiler's own test suite does not: valid code in the wild that a recent change makes ECJ reject.
