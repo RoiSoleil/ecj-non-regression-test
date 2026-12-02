@@ -370,7 +370,7 @@ measured_build() {
       /usr/bin/time -f '%e %U %S %M' -o "$rd/time" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
     rc=$?
     profiled=1
-    [ -f "$rd/time" ] || mv -f "$rd/time.samply" "$rd/time"
+    [ -s "$rd/time" ] || mv -f "$rd/time.samply" "$rd/time"
     rm -f "$rd/time.samply"
     if [ -e "$SAMPLY_MAVEN.notstarted" ]; then
       echo "== samply could not start the build: built without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"

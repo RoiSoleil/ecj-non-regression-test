@@ -49,7 +49,10 @@ def compile_seconds(log):
 
 
 def parse(run):
-    wall, user, system, rss_kb = (float(x) for x in (run / 'time').read_text().split()[-4:])
+    times = (run / 'time').read_text().split()[-4:] if (run / 'time').exists() else []
+    if len(times) != 4:
+        return None
+    wall, user, system, rss_kb = (float(x) for x in times)
     pauses, full, heap_peak, alloc, gc_cpu = [], 0, 0, 0, 0.0
     for log in sorted(run.glob('gc-*.log')):
         after = 0
@@ -83,9 +86,9 @@ def parse(run):
 
 
 warmed, offline = sys.argv[1] == '1', sys.argv[2] == '1'
-runs = sorted((parse(pathlib.Path(d)) for d in sys.argv[3:]), key=lambda r: r['wall_s'])
+runs = sorted((r for r in (parse(pathlib.Path(d)) for d in sys.argv[3:]) if r), key=lambda r: r['wall_s'])
 if not runs:
-    sys.exit('metrics.py: no measured build')
+    sys.exit('metrics.py: no measured build with its time')
 median = dict(runs[len(runs) // 2])
 # single_build: one online build, no warm-up build (the results of the older runs do not have the field)
 # shared_runner: built next to another build (the baseline), no performance measure
