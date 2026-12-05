@@ -1,0 +1,1 @@
+{"wall_s": 18.06, "cpu_s": 16.09, "rss_mb": 649, "compile_s": 2.43, "gc_count": 8, "gc_full": 0, "gc_pause_total_ms": 83.4, "gc_pause_max_ms": 27.1, "gc_cpu_s": 0.25, "heap_before_gc_peak_mb": 220, "alloc_mb": 352, "classes": 30, "class_kb": 129, "warmup": false, "offline": false, "single_build": true, "runs": 1, "shared_runner": true, "wall_min_s": 18.06, "wall_max_s": 18.06}
