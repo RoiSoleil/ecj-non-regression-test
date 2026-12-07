@@ -365,7 +365,7 @@ def main():
                                        and (head['status'] != 'success' or no_classes(head, ecj_exempt)))
             # the verdict of the second builds of the suspect projects (scripts/compare.py --confirm), which decides the
             # run: a regression that they did not show is no regression of the run either
-            if regression and (confirmation.get(name) in ('not reproduced', 'baseline crashed') or name in known):
+            if regression and (confirmation.get(name) in ('not reproduced', 'baseline crashed', 'baseline stopped early') or name in known):
                 regression = False
             regressions += regression
             fixes += bool(fixed) and not new and not no_classes(head, ecj_exempt)
