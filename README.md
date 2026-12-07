@@ -263,6 +263,8 @@ A run must only fail for the compiler. Besides the second build of the suspect p
   (`scripts/seed-m2.sh`), saves it again when its contents changed, even if an entry failed (a warning of the run
   names it), and every build job copies it into its local Maven repository, so that an outage of repo.eclipse.org does
   not fail the builds;
+* the `pre` command of a project (projects.json) is tried 3 times; when the third attempt fails too, the project
+  gets the status `pre failed` (not tested, no regression) instead of building an unprepared project;
 * the Gradle builds (JavaHamcrest, the Gradle modules of Quarkus) download from the same Google mirror of Maven
   Central as Maven: on CI, `settings/mirror.init.gradle.kts` is installed in `~/.gradle/init.d` (or
   `$GRADLE_USER_HOME/init.d`); it puts the mirror before the Gradle Plugin Portal (which redirects the artifacts of

@@ -37,6 +37,7 @@ options = parser.parse_args()
 results, baseline, head, confirm = pathlib.Path(options.results), options.baseline, options.head, options.confirm
 TESTED = ('success', 'build failed')
 DOWNLOAD_FAILED = 'download failed'
+PRE_FAILED = 'pre failed'
 NO_CLASSES = 'success (suspect: no classes)'
 BUILT = TESTED + (NO_CLASSES,)
 KNOWN = {entry['project']: entry for entry in
@@ -121,7 +122,7 @@ def verdict(directory, name):
     # anything but success or a failing build (clone failed, patch failed, missing) means the project was not tested
     untested = status_head not in TESTED or status_base not in TESTED
     # a project that is not tested (or that already fails with the baseline) is shown in the table but is not a regression
-    downloads_failed = DOWNLOAD_FAILED in (status_base, status_head)
+    downloads_failed = DOWNLOAD_FAILED in (status_base, status_head) or PRE_FAILED in (status_base, status_head)
     regression = not downloads_failed and (bool(new) or (status_base == 'success' and status_head != 'success'))
     return (status_base, status_head, errors_base, errors_head, new, fixed, untested, base_crashed, base_stopped,
             regression)
