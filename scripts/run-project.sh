@@ -335,6 +335,14 @@ BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dformatter.skip=true -Dspring-javaformat.skip
 # Dropwizard, with javac too (nothing to do with the compiler)
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dpgpverify.skip=true"
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dgib.disable=true -Dgib.enabled=false"
+if [ "$ECJ_VERSION" = javac ] && [ -f pom.xml ] \
+    && [ "$("${JAVA_HOME:+$JAVA_HOME/bin/}java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p')" -ge 23 ] 2>/dev/null \
+    && ! grep -qE -e '<proc>|maven\.compiler\.proc|-proc:' <<<"$CMD" \
+    && ! grep -rqE --include='pom*.xml' --exclude-dir=src --exclude-dir=target -e '<proc>|maven\.compiler\.proc|-proc:' . \
+    && ! grep -qsE -e '<proc>|maven\.compiler\.proc|-proc:' "${ECJ_EFFECTIVE_POM:-/dev/null}"; then
+  BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dmaven.compiler.proc=full"
+  echo "== javac runs the annotation processors of the class path, as ECJ does: -Dmaven.compiler.proc=full" >>"$LOG"
+fi
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Daether.dependencyCollector.impl=bf -Daether.dependencyCollector.bf.threads=3 -Daether.checksums.algorithms=SHA-1 -Daether.layout.maven2.checksumAlgorithms=SHA-1"
 BUILD_SKIPS="-Dasciidoctor.skip=true -Dmaven.gitcommitid.skip=true"
 [ "$(field no_build_skips)" != true ] || BUILD_SKIPS=""
