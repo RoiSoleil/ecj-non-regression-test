@@ -421,10 +421,27 @@ def javac_executions(plugin):
                 configuration.remove(old)
             text(configuration, tag, value)
 
+def drop_error_prone(plugin):
+    dropped = False
+    for args in plugin.iter(q('compilerArgs')):
+        for arg in list(args):
+            if isinstance(arg.tag, str) and resolve((arg.text or '').strip()).startswith(('-Xplugin:ErrorProne', '-XDcompilePolicy')):
+                args.remove(arg)
+                dropped = True
+                print(f'{POM}: Error Prone argument dropped: {(arg.text or "").strip()}')
+    for paths in plugin.iter(q('annotationProcessorPaths')):
+        for path in list(paths):
+            if isinstance(path.tag, str) and (path.findtext(q('artifactId')) or '').strip() == 'error_prone_core':
+                paths.remove(path)
+                dropped = True
+                print(f'{POM}: Error Prone processor path dropped')
+    return dropped
+
 def add_javac(plugin):
     global CHANGED
     if ecj_native(plugin) or EFFECTIVE_ECJ:
         CHANGED = True
+        drop_error_prone(plugin)
         remove_dependencies(plugin, ECJ_DEPENDENCIES.__contains__)
         for compiler in plugin.iter(q('compilerId')):
             if resolve_compiler((compiler.text or '').strip()) in ECJ_COMPILERS:
@@ -433,6 +450,7 @@ def add_javac(plugin):
         print(f'{POM}: compiler plugin of ECJ changed to javac')
     elif ECJ_NATIVE_BUILD:
         CHANGED = True
+        drop_error_prone(plugin)
         no_ecj_warnings(plugin)
         print(f'{POM}: failOnWarning off: a pom of the build compiles with ECJ and the effective pom failed')
     if drop_ecj_args(plugin):
