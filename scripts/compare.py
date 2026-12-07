@@ -42,6 +42,7 @@ BUILT = TESTED + (NO_CLASSES,)
 KNOWN = {entry['project']: entry for entry in
          json.loads((pathlib.Path(__file__).resolve().parent.parent / 'known-regressions.json').read_text())}
 CRASH = re.compile(r'Unknown source: java\.lang\.\w+(Exception|Error)|internal compiler error')
+MODULE = re.compile(r'^(?:[0-9:.]+ )?\[INFO\]   from (\S*)pom\.xml$')
 
 
 def read(directory, name, label, extension):
@@ -55,6 +56,23 @@ def crashed(directory, name, label):
         return False
     with path.open(errors='replace') as log:
         return any(CRASH.search(line) for line in log)
+
+
+def modules(directory, name, label):
+    path = directory.parent / 'logs' / f'{name}-{label}.log'
+    if not path.exists():
+        return set()
+    with path.open(errors='replace') as log:
+        return {match[1] for match in map(MODULE.match, log) if match}
+
+
+def unreached(errors, failed, other, all_modules):
+    if not errors or not failed:
+        return errors, False
+    def module(error):
+        return max((m for m in all_modules if error.startswith(m)), key=len, default=None)
+    kept = [error for error in errors if module(error) is None or module(error) in other]
+    return kept, len(kept) < len(errors)
 
 
 def known(name, result, logs):
@@ -91,6 +109,11 @@ def verdict(directory, name):
     errors_base = set(read(directory, name, baseline, 'errors') or [])
     new = sorted(errors_head - errors_base)
     fixed = sorted(errors_base - errors_head)
+    modules_base, modules_head = modules(directory, name, baseline), modules(directory, name, head)
+    new, base_stopped = unreached(new, status_base == 'build failed' and modules_base, modules_base,
+                                  modules_base | modules_head)
+    fixed, _ = unreached(fixed, status_head == 'build failed' and modules_head, modules_head,
+                         modules_base | modules_head)
     base_crashed = bool(new) and status_base == 'build failed' and crashed(directory, name, baseline)
     if base_crashed:
         reached = {error.split(':')[0] for error in errors_base}
@@ -100,7 +123,8 @@ def verdict(directory, name):
     # a project that is not tested (or that already fails with the baseline) is shown in the table but is not a regression
     downloads_failed = DOWNLOAD_FAILED in (status_base, status_head)
     regression = not downloads_failed and (bool(new) or (status_base == 'success' and status_head != 'success'))
-    return status_base, status_head, errors_base, errors_head, new, fixed, untested, base_crashed, regression
+    return (status_base, status_head, errors_base, errors_head, new, fixed, untested, base_crashed, base_stopped,
+            regression)
 
 
 # a project whose head job was lost has no head result at all: it is compared too, as "missing"
@@ -120,6 +144,7 @@ if options.suspects:
 
 regressions = 0
 rows, details, not_reproduced, unconfirmed, base_crashes, known_regressions = [], [], [], [], [], []
+base_stops = []
 confirmation, known_issues = {}, {}
 no_class_projects = []
 for name in names:
@@ -157,7 +182,7 @@ for name in names:
             confirmation[name] = 'not reproduced'
             not_reproduced.append(name)
             current = second
-    status_base, status_head, errors_base, errors_head, new, fixed, untested, base_crashed, regression = current
+    status_base, status_head, errors_base, errors_head, new, fixed, untested, base_crashed, base_stopped, regression = current
     issue = regression and known(name, current, results.parent / 'logs' if current is first else confirm / 'logs')
     if issue:
         regression = False
@@ -168,6 +193,10 @@ for name in names:
         base_crashes.append(name)
         if not regression and not issue:
             confirmation[name] = 'baseline crashed'
+    if base_stopped:
+        base_stops.append(name)
+        if not regression and not issue and not base_crashed:
+            confirmation[name] = 'baseline stopped early'
     suspect = [label for label, status in ((baseline, status_base), (head, status_head)) if status == NO_CLASSES]
     suspect += [f'{label} in the first build' for label, status in ((baseline, first[0]), (head, first[1]))
                 if current is not first and status == NO_CLASSES and label not in suspect]
@@ -175,7 +204,8 @@ for name in names:
         no_class_projects.append(name)
     mark = ('❌' if regression else f'⚠️ [known]({issue})' if issue else '⚠️ not reproduced' if name in not_reproduced
             else f'⚠️ suspect: no classes ({", ".join(suspect)})' if suspect
-            else '⚠️ not tested' if untested else '⚠️ baseline crashed' if base_crashed else '✅')
+            else '⚠️ not tested' if untested else '⚠️ baseline crashed' if base_crashed
+            else '⚠️ baseline stopped early' if base_stopped else '✅')
     rows.append(f'| {name} | {status_base} | {status_head} | {len(errors_base)} | {len(errors_head)} | {len(new)} | {len(fixed)} | {mark}{note if regression else ""} |')
     for title, lines in (('New errors', new), ('Errors that disappeared', fixed)):
         if lines:
@@ -194,6 +224,9 @@ if not_reproduced:
 if base_crashes:
     print(f'{len(base_crashes)} project(s) whose baseline ECJ crashed: only the files with baseline errors are compared: '
           f'{", ".join(base_crashes)}\n')
+if base_stops:
+    print(f'{len(base_stops)} project(s) whose baseline build stopped before some modules: the head errors of the '
+          f'modules that it did not build are not compared: {", ".join(base_stops)}\n')
 if unconfirmed:
     print(f'{len(unconfirmed)} suspect project(s) without a valid second build (they stay regressions): {", ".join(unconfirmed)}\n')
 if no_class_projects:
