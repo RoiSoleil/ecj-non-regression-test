@@ -364,7 +364,7 @@
     "ref": "c74b5f592959c2df6740b3a3cf1c951f561d02b3",
     "cmd": "mvn -B -fae compile test-compile -DskipTests -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true",
     "no_module_path": true,
-    "pre": "git clone -q https://github.com/qos-ch/slf4j.git ../slf4j-dep && git -C ../slf4j-dep checkout -q 69d28be9fba7a9c0072dfbac8cbee8e40bb965d5 && (cd ../slf4j-dep && mvn -B -q install -DskipTests -Dmaven.javadoc.skip=true -Dcheckstyle.skip -Denforcer.skip)"
+    "pre": "rm -rf ../slf4j-dep && git clone -q https://github.com/qos-ch/slf4j.git ../slf4j-dep && git -C ../slf4j-dep checkout -q 69d28be9fba7a9c0072dfbac8cbee8e40bb965d5 && (cd ../slf4j-dep && mvn -B -q install -DskipTests -Dmaven.javadoc.skip=true -Dcheckstyle.skip -Denforcer.skip)"
   },
   {
     "name": "H2database",
@@ -2206,7 +2206,7 @@
   {
     "name": "VertxSqlClient",
     "url": "https://github.com/eclipse-vertx/vertx-sql-client.git",
-    "ref": "79d88bffd65a9817670a705f430cad687526ef1b",
+    "ref": "dd5c20ea417724948de723076aa69d1d14cda352",
     "cmd": "mvn -B -fae compile test-compile -DskipTests -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true"
   },
   {
@@ -3589,7 +3589,8 @@
     "name": "AniRss",
     "url": "https://github.com/wushuo894/ani-rss.git",
     "ref": "1dbf590aee918fd4ba609e7cc419983dc63b6f97",
-    "cmd": "mvn -B -fae compile test-compile -DskipTests -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true"
+    "cmd": "mvn -B -fae compile test-compile -DskipTests -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true",
+    "pre": "perl -0pi -e 's#</repositories>#<repository><id>tmdb-api-1.0.10</id><url>https://raw.githubusercontent.com/wushuo894/tmdb-api/5ec05b2eb15393557fedb26ab884ad1cca7d0bd7</url></repository></repositories>#' ani-rss-application/pom.xml && grep -q tmdb-api-1.0.10 ani-rss-application/pom.xml"
   },
   {
     "name": "Bastillion",
@@ -4609,7 +4610,8 @@
     "name": "GitlabPlugin",
     "url": "https://github.com/jenkinsci/gitlab-plugin.git",
     "ref": "e2e85250adba6cc528ebb9fcbeef69f7a3f8400f",
-    "cmd": "mvn -B -fae compile test-compile -DskipTests -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true"
+    "cmd": "mvn -B -fae compile test-compile -DskipTests -Drat.skip -Dcheckstyle.skip -Dspotbugs.skip -Djapicmp.skip -Danimal.sniffer.skip -Dpmd.skip -Dcpd.skip -Djacoco.skip -Dmaven.javadoc.skip=true -Denforcer.skip -Dlicense.skip -Dspotless.check.skip=true -Dspotless.apply.skip=true -Dxml.skip=true -Dtidy.skip=true",
+    "pre": "sed -i 's#<version>7006.v58a_ea_50b_7ef9</version>#<version>7002.v028a_3607ddc8</version>#' pom.xml && grep -q '7002.v028a_3607ddc8' pom.xml && ! grep -q '7006.v58a_ea_50b_7ef9' pom.xml"
   },
   {
     "name": "Weasis",

@@ -191,7 +191,11 @@ if [ -n "$PRE" ]; then
   for attempt in 1 2 3; do
     (export MAVEN_ARGS="$REPO_ARGS -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=15000 -Daether.connector.http.retryHandler.serviceUnavailable=429,503"; export MAVEN_CONFIG="$MAVEN_ARGS"; eval "$PRE") >>"$LOG" 2>&1 && break
     echo "pre command failed (attempt $attempt)" >>"$LOG"
-    [ "$attempt" = 3 ] || sleep 60
+    if [ "$attempt" = 3 ]; then
+      echo "pre failed" > "$ROOT/results/$NAME-$LABEL.status"
+      exit 0
+    fi
+    sleep 60
   done
 fi
 LOMBOK=""
