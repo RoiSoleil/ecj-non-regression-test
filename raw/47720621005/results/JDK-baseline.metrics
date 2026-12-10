@@ -1,0 +1,1 @@
+{"wall_s": 61.75, "cpu_s": 148.15, "rss_mb": 1239, "compile_s": null, "gc_count": 17, "gc_full": 0, "gc_pause_total_ms": 1502.7, "gc_pause_max_ms": 194.0, "gc_cpu_s": 4.1, "heap_before_gc_peak_mb": 871, "alloc_mb": 3998, "warmup": false, "offline": false, "single_build": true, "runs": 1, "shared_runner": true, "profiler": "", "wall_min_s": 61.75, "wall_max_s": 61.75}
