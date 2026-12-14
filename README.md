@@ -28,9 +28,9 @@ Update the pins in a pull request.
 ## Performance: javac against ECJ
 
 Every project is also built with the JDK's `javac` (label `javac`, no ECJ, no patch). Its poms are not quite untouched:
-`enable-ecj-maven.py <pom> javac` runs on every `pom*.xml`, like the `merapi` label (the parents and modules of other
-names too, Jasperreports's `core/pom-common.xml`; the two labels are compared with each other, so they rewrite the same
-poms, while the ECJ labels only rewrite the `pom.xml` files), and gives `javac` back to the compiler plugins that compile
+`enable-ecj-maven.py <pom> javac` runs on every `pom*.xml`, like the `merapi` and ECJ labels (the parents and modules
+of other names too, Jasperreports's `core/pom-common.xml`: the labels are compared with each other, so they rewrite the
+same poms), and gives `javac` back to the compiler plugins that compile
 with ECJ themselves: a `maven-compiler-plugin` whose `compilerId`, or `maven.compiler.compilerId`, is `eclipse`, in the
 pom or in its effective configuration (`help:effective-pom`, as for the ECJ labels: a `compilerId` that a parent, its
 `pluginManagement` or a property gives; Jgit's `ecj` profile, active by default, Sqlancer). These plugins lose their
@@ -204,7 +204,9 @@ scripts, a real ECJ bug gets an issue.
 1. `scripts/build-ecj.sh` compiles the ECJ batch compiler of an `eclipse.jdt.core` checkout into a jar (a few
    seconds, no Tycho) and gives it a version and the `JavaCompiler` service entry that `plexus-compiler-eclipse` needs.
 2. `scripts/enable-ecj-maven.py` switches a Maven build to ECJ (`plexus-compiler-eclipse`) without dropping the
-   project's own compiler configuration. Gradle projects use a patch from `patches/`.
+   project's own compiler configuration, in every `pom*.xml`. ECJ runs in the Maven JVM, in the reactor root: when the
+   project forks the compiler, which then runs in the module directory, the `-A` values that are paths relative to it
+   get `${project.basedir}/` (Jasperreports). Gradle projects use a patch from `patches/`.
 3. `scripts/run-project.sh <project> <label> <ECJ version>` builds one project and records its status
    (`results/<project>-<label>.status`) and one normalized line per compile error (`.errors`). A Maven build that never
    printed `Compiling with eclipse` is reported as `ecj not used`.
