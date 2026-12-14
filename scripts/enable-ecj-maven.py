@@ -226,6 +226,7 @@ def add_ecj(plugin):
     for old in configuration.findall(q('compilerId')):
         configuration.remove(old)
     text(configuration, 'compilerId', 'eclipse')
+    forked_processor_options(plugin, configuration)
     if os.environ.get('ECJ_NO_MODULE_PATH'):
         # ECJ's javax.tools compiler ignores --patch-module (EclipseCompilerImpl.setPaths does not call handlePatchModule),
         # so the tests are not patched into the module of the main code
@@ -478,12 +479,7 @@ def add_merapi(plugin):
     if not MERAPI_FORK:
         for args in plugin.iter(q('compilerArgs')):
             move_jvm_args(args)
-        configuration_fork = configuration.findtext(q('fork')) or PROPERTIES.get('maven.compiler.fork', '')
-        for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
-            fork = config.findtext(q('fork')) or configuration_fork
-            args = config.find(q('compilerArgs'))
-            if args is not None and resolve(fork.strip()) == 'true':
-                basedir_processor_options(args)
+        forked_processor_options(plugin, configuration)
     for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
         if config is not configuration and not any(config.find(q(tag)) is not None for tag, _ in settings):
             continue
@@ -546,6 +542,14 @@ def move_jvm_args(args):
         for arg in list(args):
             args.remove(arg)
         args.text = None
+
+def forked_processor_options(plugin, configuration):
+    configuration_fork = configuration.findtext(q('fork')) or PROPERTIES.get('maven.compiler.fork', '')
+    for config in [configuration] + plugin.findall(f"{q('executions')}/{q('execution')}/{q('configuration')}"):
+        fork = config.findtext(q('fork')) or configuration_fork
+        args = config.find(q('compilerArgs'))
+        if args is not None and resolve(fork.strip()) == 'true':
+            basedir_processor_options(args)
 
 def basedir_processor_options(args):
     for arg in args:

@@ -261,7 +261,7 @@ elif ! { [ -n "$PATCH" ] && [ -f "$ROOT/patches/$PATCH" ]; } && [ -f pom.xml ]; 
     echo "== effective pom failed: the compiler arguments of remote parents are not cleaned" >>"$LOG"
   fi
   # every pom: the modules do not always inherit from the root pom
-  find . -name pom.xml -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
+  find . -name 'pom*.xml' -not -path '*/src/*' -not -path '*/target/*' | while read -r pom; do
     python3 "$ROOT/scripts/enable-ecj-maven.py" "$pom" "$ECJ_VERSION" >>"$LOG" 2>&1
   done
 fi
