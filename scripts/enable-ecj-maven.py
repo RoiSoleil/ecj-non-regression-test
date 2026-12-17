@@ -458,6 +458,7 @@ def add_javac(plugin):
         CHANGED = True
 
 def add_merapi(plugin):
+    drop_error_prone(plugin)
     if ecj_native(plugin):
         no_ecj_warnings(plugin)
         remove_dependencies(plugin, ECJ_DEPENDENCIES.__contains__)
