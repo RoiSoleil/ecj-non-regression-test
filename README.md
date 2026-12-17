@@ -41,7 +41,7 @@ is turned off in every compiler plugin of a build whose poms give `eclipse` (or 
 poms only lose the ECJ only arguments, which `javac` would reject anyway, so that the label measures `javac`. A `javac`
 build that says `Compiling with eclipse` is reported as `javac not used` (maven-compiler-plugin 3.11.0 and later only:
 the older ones do not name the compiler); when the effective pom, computed again after the rewrite, still compiles
-with ECJ (a remote parent), the log says so (`== the effective pom still compiles with ECJ after the rewrite`). The `merapi` label drops the same ECJ only arguments. The incremental builds of
+with ECJ (a remote parent), the log says so (`== the effective pom still compiles with ECJ after the rewrite`). The `merapi` label drops the same ECJ only arguments, Error Prone arguments and processor paths. On JDK 23 and later, when the poms do not choose, the `javac` and `merapi` labels pass `-Dmaven.compiler.proc=full` so the annotation processors of the class path run as with ECJ. The incremental builds of
 gitflow-incremental-builder are off for every label (`-Dgib.disable=true` since its version 3.12, `-Dgib.enabled=false` before): it found no change and compiled nothing
 (TestcontainersSpringBoot). A successful build that produced no class file is flagged `suspect: no classes` in the
 status table, the comparison of the ECJ builds (new compile errors are still a regression; a head build that compiled
@@ -371,6 +371,8 @@ The JDK project needs a JDK with `lib/src.zip`; otherwise set `JDK_SRC_DIR` to a
   Bucket4j and Tika (Ignite's annotation processor calls `com.sun.source.util.Trees.instance`), Heritrix3 (its
   `BeanDocProcessor` calls `Trees.instance`), Cobalt (its protobuf `ProtobufJavacPlugin` calls `Trees.instance`),
   Fastjson2 (its annotation processor needs `JavacProcessingEnvironment` and `TreeMaker`).
+* Istock was removed: its old maven-compiler-plugin 2.3.2 silently reported success with no class file with javac, and
+  its Lombok 1.18.10 is incompatible with JDK 21; the Merapi label exposed the failing annotation processor.
 * With JDK 27, ECJ fails on projects that it compiles on JDK 21: APIs removed after the release of the project
   ([#5660](https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5660): javax.tools ignores `--release`, fixed by
   [#5663](https://github.com/eclipse-jdt/eclipse.jdt.core/pull/5663)), and module errors ("The package ... conflicts with a
