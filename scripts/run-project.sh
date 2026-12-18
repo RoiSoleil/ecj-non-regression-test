@@ -222,6 +222,12 @@ effective_pom() {
   rm -f "$DIR.effective-start"
   return $rc
 }
+ORIGINAL_PROC_SET=0
+if { [ "$ECJ_VERSION" = javac ] || [ "$ECJ_VERSION" = merapi ]; } && [ -f pom.xml ] \
+    && { grep -qE -e '<proc>|maven\.compiler\.proc|-proc:' <<<"$CMD" \
+    || grep -rqE --include='pom*.xml' --exclude-dir=src --exclude-dir=target -e '<proc>|maven\.compiler\.proc|-proc:' .; }; then
+  ORIGINAL_PROC_SET=1
+fi
 if [ "$ECJ_VERSION" = merapi ]; then
   if [ -f pom.xml ] && effective_pom "$DIR.effective-pom.xml"; then
     ECJ_EFFECTIVE_POM="$DIR.effective-pom.xml"
@@ -341,8 +347,7 @@ BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dpgpverify.skip=true"
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dgib.disable=true -Dgib.enabled=false"
 if { [ "$ECJ_VERSION" = javac ] || { [ "$ECJ_VERSION" = merapi ] && [ -n "$ECJ_EFFECTIVE_POM" ] && python3 "$ROOT/scripts/enable-ecj-maven.py" "$ECJ_EFFECTIVE_POM" compiler-supports-proc >/dev/null 2>&1; }; } && [ -f pom.xml ] \
     && [ "$("${JAVA_HOME:+$JAVA_HOME/bin/}java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p')" -ge 23 ] 2>/dev/null \
-    && ! grep -qE -e '<proc>|maven\.compiler\.proc|-proc:' <<<"$CMD" \
-    && ! grep -rqE --include='pom*.xml' --exclude-dir=src --exclude-dir=target -e '<proc>|maven\.compiler\.proc|-proc:' . \
+    && [ "$ORIGINAL_PROC_SET" = 0 ] \
     && ! grep -qsE -e '<proc>|maven\.compiler\.proc|-proc:' "${ECJ_EFFECTIVE_POM:-/dev/null}"; then
   BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dmaven.compiler.proc=full"
   echo "== $ECJ_VERSION runs the annotation processors of the class path, as ECJ does: -Dmaven.compiler.proc=full" >>"$LOG"
