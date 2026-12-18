@@ -230,6 +230,33 @@ EFFECTIVE_ECJ, EFFECTIVE_ECJ_EXECUTIONS, EFFECTIVE_COMPILER_IN_BUILD = (
     effective_ecj(EFFECTIVE_PROJECT) if EFFECTIVE_PROJECT is not None else (False, [], False))
 ECJ_NATIVE_BUILD = bool(os.environ.get('ECJ_NATIVE_BUILD'))
 
+def is_parent_pom():
+    packaging = (project.findtext(q('packaging')) or 'jar').strip()
+    return packaging == 'pom' or project.find(q('modules')) is not None
+
+def add_effective_proc_none():
+    if is_parent_pom() or EFFECTIVE_PROJECT is None or effective_property('maven.compiler.proc'):
+        return
+    eq = namespaced(EFFECTIVE_PROJECT)
+    effective = next((p for p in EFFECTIVE_PROJECT.findall(f"{eq('build')}/{eq('plugins')}/{eq('plugin')}")
+                      if p.findtext(eq('artifactId')) == 'maven-compiler-plugin'), None)
+    if effective is None or effective.find(f"{eq('configuration')}/{eq('annotationProcessorPaths')}") is None:
+        return
+    if any(config.find(eq('proc')) is not None for config in effective.iter(eq('configuration'))):
+        return
+    for paths in effective.iter(eq('annotationProcessorPaths')):
+        artifacts = [(entry.findtext(eq('artifactId')) or '').strip() for entry in paths if isinstance(entry.tag, str)]
+        if not artifacts or any(artifact != 'error_prone_core' for artifact in artifacts):
+            return
+    plugins = build.find(q('plugins'))
+    if plugins is None or not compiler_plugins(plugins):
+        return
+    plugin = compiler_plugins(plugins)[0]
+    if any(config.find(q('proc')) is not None for config in plugin.iter(q('configuration'))):
+        return
+    text(child(plugin, 'configuration'), 'proc', 'none')
+    print(f'{POM}: proc none, the inherited Error Prone processor path was dropped')
+
 def effective_property(name):
     if EFFECTIVE_PROJECT is None:
         return None
@@ -491,8 +518,9 @@ def drop_error_prone(plugin):
             if had_error_prone and not remaining and config.find(q('proc')) is None \
                     and 'maven.compiler.proc' not in PROPERTIES:
                 config.remove(paths)
-                text(config, 'proc', 'none')
-                print(f'{POM}: proc none, the Error Prone processor path was dropped')
+                if not is_parent_pom():
+                    text(config, 'proc', 'none')
+                    print(f'{POM}: proc none, the Error Prone processor path was dropped')
     return dropped
 
 def add_javac(plugin):
@@ -718,6 +746,7 @@ def new_compiler(plugins):
 
 # every maven-compiler-plugin of the pom: build, pluginManagement and profiles
 declared = [p for p in project.iter(q('plugin')) if p.findtext(q('artifactId')) == 'maven-compiler-plugin']
+ERROR_PRONE_DROP = MERAPI or (JAVAC and (ECJ_NATIVE_BUILD or EFFECTIVE_ECJ or any(ecj_native(plugin) for plugin in declared)))
 enable = add_javac if JAVAC else add_merapi if MERAPI else add_ecj
 for plugin in declared:
     enable(plugin)
@@ -758,6 +787,8 @@ else:
     plugins = child(build, 'plugins')
     if not compiler_plugins(plugins):
         enable(new_compiler(plugins))
+if ERROR_PRONE_DROP:
+    add_effective_proc_none()
 # ElementTree drops what comes before and after the root element (the license header that apache-rat and the copyright
 # plugins check, the XML declaration that sortpom compares) and writes its own declaration: keep the original ones.
 # The prolog: a byte order mark, the declaration, comments, processing instructions and a DOCTYPE (with its internal
