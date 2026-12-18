@@ -58,6 +58,48 @@ if ECJ_VERSION == 'ecj-modules':
             if artifact:
                 print(artifact)
     sys.exit(0)
+if ECJ_VERSION == 'compiler-supports-proc':
+    try:
+        effective_root = ET.parse(POM).getroot()
+    except (OSError, ET.ParseError):
+        sys.exit(1)
+    candidates = [candidate for candidate in effective_root.iter()
+                  if isinstance(candidate.tag, str) and candidate.tag.rpartition('}')[2] == 'project']
+    versions = []
+    for candidate in candidates:
+        eq = namespaced(candidate)
+        properties = {}
+        props = candidate.find(eq('properties'))
+        if props is not None:
+            for prop in props:
+                if isinstance(prop.tag, str):
+                    properties[prop.tag.rpartition('}')[2]] = (prop.text or '').strip()
+        def property_value(value):
+            for _ in range(5):
+                match = re.fullmatch(r'\$\{([^}]+)\}', value)
+                if not match or match.group(1) not in properties:
+                    break
+                value = properties[match.group(1)]
+            return value
+        version = None
+        for path in ('plugins', 'pluginManagement/plugins'):
+            container = candidate.find('/'.join(eq(tag) for tag in ['build'] + path.split('/')))
+            if container is None:
+                continue
+            for plugin in container.findall(eq('plugin')):
+                if (plugin.findtext(eq('artifactId')) or '').strip() != 'maven-compiler-plugin':
+                    continue
+                value = property_value((plugin.findtext(eq('version')) or '').strip())
+                match = re.match(r'(\d+)(?:\.(\d+))?(?:\.(\d+))?', value)
+                if match:
+                    version = tuple(int(part or 0) for part in match.groups())
+                    break
+            if version is not None:
+                break
+        if version is None:
+            sys.exit(1)
+        versions.append(version)
+    sys.exit(0 if versions and all(version >= (3, 13, 0) for version in versions) else 1)
 MERAPI_JAVAC = os.environ.get('MERAPI_JAVAC', '')
 if MERAPI and not MERAPI_JAVAC:
     sys.exit('MERAPI_JAVAC must give the javac executable of Merapi')
@@ -430,12 +472,27 @@ def drop_error_prone(plugin):
                 args.remove(arg)
                 dropped = True
                 print(f'{POM}: Error Prone argument dropped: {(arg.text or "").strip()}')
-    for paths in plugin.iter(q('annotationProcessorPaths')):
-        for path in list(paths):
-            if isinstance(path.tag, str) and (path.findtext(q('artifactId')) or '').strip() == 'error_prone_core':
-                paths.remove(path)
-                dropped = True
-                print(f'{POM}: Error Prone processor path dropped')
+    for config in plugin.iter(q('configuration')):
+        for tag in ('compilerArgument', 'testCompilerArgument'):
+            for arg in list(config.findall(q(tag))):
+                if resolve((arg.text or '').strip()).startswith(('-Xplugin:ErrorProne', '-XDcompilePolicy')):
+                    config.remove(arg)
+                    dropped = True
+                    print(f'{POM}: Error Prone argument dropped: {(arg.text or "").strip()}')
+        for paths in list(config.findall(q('annotationProcessorPaths'))):
+            had_error_prone = False
+            for path in list(paths):
+                if isinstance(path.tag, str) and (path.findtext(q('artifactId')) or '').strip() == 'error_prone_core':
+                    paths.remove(path)
+                    had_error_prone = True
+                    dropped = True
+                    print(f'{POM}: Error Prone processor path dropped')
+            remaining = [path for path in paths if isinstance(path.tag, str)]
+            if had_error_prone and not remaining and config.find(q('proc')) is None \
+                    and 'maven.compiler.proc' not in PROPERTIES:
+                config.remove(paths)
+                text(config, 'proc', 'none')
+                print(f'{POM}: proc none, the Error Prone processor path was dropped')
     return dropped
 
 def add_javac(plugin):
