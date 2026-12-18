@@ -310,10 +310,9 @@ A run must only fail for the compiler. Besides the second build of the suspect p
   all three), so that main only has projects that build.
 * `jdk`: JDK of the builds, unless a project gives its own (`"jdk"` in `projects.json`). Default: 27.
 * `labels`: `baseline`, `head`, `javac`, `merapi` (default: the first three; a run with a selection of labels does not publish the dashboard, except as a partial run when it has `merapi`). `javac` alone tries new
-  projects. `merapi` builds Merapi in the `build-ecj` job and builds the projects with it; without `projects`, a run
-  with the `merapi` label builds only the projects of `MERAPI_PROJECTS` (in `ecj-matrix.yml`: CommonsCli, CommonsCsv,
-  CommonsExec; with `failed_from`, its failed projects among them), with all its labels: `labels=javac,merapi` compares Merapi with `javac` on them. The nightly runs never
-  build it.
+  projects. `merapi` builds Merapi in the `build-ecj` job and builds the projects with it, like the other compilers:
+  without `projects`, it builds every project (or, with `failed_from`, its failed projects among them), with all its
+  labels: `labels=javac,merapi` compares Merapi with `javac` on them. The nightly runs never build it.
 * `merapi_ref`: branch, tag or commit of [RoiSoleil/merapi](https://github.com/RoiSoleil/merapi) for the `merapi`
   label: a branch, a tag, a full commit SHA, or a short one of a commit of a branch. Default: `main`.
 * `tests`: `all` runs the test command of every build (each project in a job of its own), to calibrate new `test`
