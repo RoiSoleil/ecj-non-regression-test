@@ -12,8 +12,10 @@ conditions (the first project of a group downloads what the next ones find in ~/
 The baseline builds only give the reference compile errors, never a performance measure: they run two at a time.
 
 usage: plan.py --jdk DEFAULT_JDK [--projects a,b] [--labels baseline,head,javac]
-               [--durations summary.json] [--alone --id-prefix c] > shards.json
+               [--durations summary.json] [--alone --id-prefix c] [--same-runner alternate|warm] > shards.json
   --alone gives every project a job of its own (the confirmation builds of scripts/compare.py --suspects).
+  --same-runner gives javac and merapi one job per group, with the label javac-merapi (scripts/same-runner.sh): warm adds
+  a javac build that is not measured. The projects that install into ~/.m2 keep a job per label.
   --ignore-unknown leaves out the selected projects that projects.json does not have (a suspect of a run that a later
   commit renamed or removed), instead of failing.
   The JDK of a job is the exact version that jdks.json gives for its feature release: a new update of the JDK changes
@@ -28,6 +30,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LABELS = ('baseline', 'head', 'javac')
+PAIR = ('javac', 'merapi')
 UNKNOWN_SECONDS = 120     # a project that has no duration yet
 ALONE_SECONDS = 600       # a longer project gets a job of its own
 GROUP_SECONDS = 900       # the build time a group of short projects aims at
@@ -66,6 +69,7 @@ def main():
     parser.add_argument('--alone', action='store_true')
     parser.add_argument('--ignore-unknown', action='store_true')
     parser.add_argument('--id-prefix', default='g')
+    parser.add_argument('--same-runner', choices=('', 'alternate', 'warm'), default='')
     options = parser.parse_args()
 
     projects = json.loads((ROOT / 'projects.json').read_text())
@@ -87,6 +91,8 @@ def main():
     if missing:
         sys.exit(f'no download in jdk-downloads.json for JDK {", ".join(missing)}')
     labels = [label for label in options.labels.replace(' ', '').split(',') if label]
+    if options.same_runner and not set(PAIR) <= set(labels):
+        sys.exit('--same-runner needs the labels javac and merapi')
     known = durations(options.durations)
 
     def seconds(name, label):
@@ -105,7 +111,8 @@ def main():
         # group resolves: it gets a job of its own too
         installs = bool(project.get('pre')) or ' install' in project.get('cmd', '')
         if options.alone or project.get('cache_m2') or installs or cost(name) >= ALONE_SECONDS:
-            groups.append({'projects': [name], 'jdk': jdk, 'cache': bool(project.get('cache_m2')), 'ref': project.get('ref', '')})
+            groups.append({'projects': [name], 'jdk': jdk, 'cache': bool(project.get('cache_m2')), 'ref': project.get('ref', ''),
+                           'installs': installs})
             continue
         for group in open_groups.setdefault(jdk, []):
             if len(group['projects']) < GROUP_MAX and group['seconds'] + cost(name) <= GROUP_SECONDS:
@@ -119,9 +126,11 @@ def main():
 
     jobs = []
     for index, group in enumerate(groups):
-        for label in labels:
+        paired = bool(options.same_runner) and not group.get('installs')
+        for label in [name for name in labels if name not in PAIR] + ['-'.join(PAIR)] if paired else labels:
             parallel = BASELINE_PARALLEL if label == 'baseline' and len(group['projects']) > 1 else 1
-            total = sum(seconds(name, label) for name in group['projects']) / parallel + OVERHEAD_SECONDS
+            builds = (*PAIR, *(['javac'] if options.same_runner == 'warm' else [])) if label == '-'.join(PAIR) else (label,)
+            total = sum(seconds(name, build) for name in group['projects'] for build in builds) / parallel + OVERHEAD_SECONDS
             cache_key = ''
             if group['cache']:
                 # one cache per project and pinned commit, shared by its three labels

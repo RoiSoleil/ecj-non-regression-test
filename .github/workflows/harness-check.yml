@@ -10,6 +10,7 @@ on:
     paths:
       - '.github/**'
       - 'scripts/**'
+      - 'tests/**'
       - 'projects.json'
       - 'jdks.json'
       - 'jdk-downloads.json'
@@ -35,7 +36,9 @@ jobs:
           done < <(find scripts .github -name '*.sh' -print0)
           exit $status
       - name: Python syntax
-        run: python3 -m py_compile scripts/*.py
+        run: python3 -m py_compile scripts/*.py tests/*.py
+      - name: Tests of the measures
+        run: python3 -m unittest discover -s tests
       - name: JSON and projects.json
         run: |
           python3 - <<'PY'

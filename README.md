@@ -51,18 +51,43 @@ The ECJ builds of the JDK project write no class file on purpose (`-d none`): `"
 once, with `-Xms4g -Xmx4g -XX:+UseG1GC`: there is no warm-up build, so the wall time includes the download of the
 dependencies, unless the project keeps its `~/.m2` between the runs (`"cache_m2": true` in `projects.json`; the caches
 of a repository are limited to 10 GB, so only the projects with the longest downloads ask for it). The compile time is
-the time spent in the compiler plugin alone and does not include the downloads.
+the time spent in the compiler plugin, up to the next goal: after the last goal of a module it also holds the
+dependency resolution, and so the downloads, of the next module (see `compile_module_s` below).
 A build that fails on a network error (a 502 from Maven Central, a timeout) is tried again, up to 3 times.
 A build is kept only when it really compiled: a pom that keeps the build successful despite compiler errors
 (`<failOnError>false</failOnError>`) is reported as a failed build, and the diagnostics of the plugins that run the
 compiler for themselves (delombok, annotation processing) are not reported as compile errors.
 
 Metrics (`scripts/metrics.py`): wall and CPU time, compile time (the time spent in the compiler plugin, from the time
-stamps of the Maven log), peak memory, garbage collections (`-Xlog:gc,gc+cpu`: pauses, CPU time of the GC threads,
+stamps of the Maven log; two definitions, see below), peak memory, garbage collections (`-Xlog:gc,gc+cpu`: pauses, CPU time of the GC threads,
 allocated memory) and the class files produced (the number says whether both compilers did the same work).
 `python3 scripts/perf-compare.py results javac head` prints, for every project that builds with both compilers, the
 figures and the fastest compiler (compile time when measured, a difference under 5 % is a tie); with `--html report.html`
 it also writes a standalone report with a chart (the workflow uploads it as the `performance-report` artifact).
+Compile time has two definitions, both shown by `perf-compare.py` and the dashboard:
+
+* `compile_s`, "Compile time", closes a `compile` or `testCompile` goal at the next goal, at the Reactor Summary or at the
+  end of the build. Its definition never changed, so that the runs compare with each other, and it still chooses the
+  fastest compiler of a project.
+* `compile_module_s`, "Compile time within the module", also closes it at the header of the next module
+  (`[INFO] ----< group:artifact >----`, or `[INFO] Building ... [2/5]` before Maven 3.6). It leaves out the dependency
+  resolution of the next module, about half of the `compile_s` of Merapi in a full run. It still holds the downloads of
+  the compiler plugin itself. It is `null` without time stamps or compiler goal (Gradle, the JDK project), and in a
+  reactor of several modules built by several threads (`-T`, often in the `.mvn/maven.config` of the project;
+  `compile_threads` gives their number): the output of the modules is interleaved without the name of the thread, so the
+  end of a goal is unknown (the `compile_s` of these builds means little for the same reason). The runs before this metric
+  do not have it: they stay readable, without it.
+
+`perf-compare.py` prints for both the totals, the median of javac / Merapi (or ECJ) and the number of projects at 3× or
+more, also for the projects whose two builds ran on the same CPU model.
+
+Every job records its machine in `machines/<prefix>-<group>-<label>.json` (`scripts/machine.py`; in the artifacts of the
+job and in `all-results`): CPU model, cores, caches, frequency and the `lscpu` flags that choose the vectorized code of
+the C library and of the JVM, memory, runner image, kernel, share of the CPU stolen by the host; no host name, address or
+user. The same short benchmark (1 to 4 seconds: fixed work, checked result, on one thread and on every CPU) runs at the start of the
+job, before the background deletion of the tools, and at its end. `perf-compare.py` and the dashboard show the CPU models
+and list the jobs that are more than 1.25 times slower than the same CPU model, or 1.75 times slower than the run, whose speed changed
+by more than 10 % during the job, or that lost more than 2 % of the CPU to the host. The figures are not corrected.
 The Java Flight Recording (head run, about 1 % overhead) keeps the last measured build. Allocated memory is approximate (heap occupancy between collections). Failing builds are not compared. Shared CI runners are noisy: read the table as a trend.
 
 ## Merapi
@@ -315,6 +340,15 @@ A run must only fail for the compiler. Besides the second build of the suspect p
   labels: `labels=javac,merapi` compares Merapi with `javac` on them. The nightly runs never build it.
 * `merapi_ref`: branch, tag or commit of [RoiSoleil/merapi](https://github.com/RoiSoleil/merapi) for the `merapi`
   label: a branch, a tag, a full commit SHA, or a short one of a commit of a branch. Default: `main`.
+* `same_runner`: with the labels `javac` and `merapi`, one job per group builds each project with both compilers, one after
+  the other on the same machine (`scripts/same-runner.sh`), instead of two jobs that often get different CPUs. The
+  compiler that goes first depends on the name of the project and on the parity of the run number: about half of the projects
+  each, swapped from one run to the next. `alternate` costs no more than two jobs, but the second build finds the
+  dependencies in `~/.m2` and in the disk cache: its wall time does not compare with the first one, and its compile time is
+  a little better. `warm` first builds the project with `javac` without measuring it, so that both builds start alike,
+  for up to 50 % more runner time (Merapi alone may still download its own plugin dependencies). The projects that install into
+  `~/.m2` (`mvn install`, `pre`) keep a job per label: the second compiler would find the class files of the first one. Default: a
+  job per label.
 * `tests`: `all` runs the test command of every build (each project in a job of its own), to calibrate new `test`
   commands with `labels=baseline,head`; such a run of main is published on the dashboard as a partial run, which shows
   the results of the tests and the projects whose tests fail only with the head ECJ. Default: only the second builds
@@ -342,6 +376,7 @@ mvn -B -q install:install-file -Dfile=ecj-head.jar -DgroupId=org.eclipse.jdt -Da
 scripts/run-project.sh ApacheCommonsLang baseline 3.46.100
 scripts/run-project.sh ApacheCommonsLang head HEAD-SNAPSHOT
 python3 scripts/compare.py results baseline head
+python3 -m unittest discover -s tests
 ```
 
 With Merapi (Rust and Cargo too):

@@ -44,6 +44,9 @@ on:
       tests:
         description: "all: every build of a project with a test command in projects.json runs it, each project in a job of its own (to calibrate new test commands, with labels=baseline,head; default: only the second builds of the projects whose class files differ)"
         required: false
+      same_runner:
+        description: "Build javac and merapi one after the other on the same machine: alternate (the order changes with the project), or warm (the same, after a javac build that is not measured); needs both labels (default: a job per label)"
+        required: false
   workflow_call:
     inputs:
       ecj_ref:
@@ -126,8 +129,9 @@ jobs:
           INPUT_LABELS: ${{ github.event.inputs.labels || 'baseline,head,javac' }}
           # the test runs of a calibration take up to 30 minutes each: one job per project
           ALONE: ${{ github.event.inputs.tests == 'all' && '--alone' || '' }}
+          SAME_RUNNER: ${{ github.event.inputs.same_runner }}
         run: |
-          SHARDS="$(python3 scripts/plan.py --jdk "$INPUT_JDK" --projects "$INPUT_PROJECTS" $IGNORE_UNKNOWN $ALONE --labels "$INPUT_LABELS" --durations durations.json 2> plan.txt)" || { cat plan.txt; exit 1; }
+          SHARDS="$(python3 scripts/plan.py --jdk "$INPUT_JDK" --projects "$INPUT_PROJECTS" $IGNORE_UNKNOWN $ALONE --same-runner "$SAME_RUNNER" --labels "$INPUT_LABELS" --durations durations.json 2> plan.txt)" || { cat plan.txt; exit 1; }
           cat plan.txt | tee -a "$GITHUB_STEP_SUMMARY"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "jdk=$INPUT_JDK" >> "$GITHUB_OUTPUT"   # the same default JDK for the second builds of the suspects
@@ -281,6 +285,7 @@ jobs:
       jfr: ${{ github.event.inputs.jfr }}
       samply: ${{ github.event.inputs.samply }}
       merapi_mode: ${{ github.event.inputs.merapi_mode }}
+      same_runner: ${{ github.event.inputs.same_runner }}
       tests: ${{ github.event.inputs.tests }}
 
   # The projects that look like regressions are built a second time, alone in their job, with both compilers: a failure

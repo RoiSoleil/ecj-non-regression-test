@@ -41,6 +41,11 @@ on:
         type: string
         required: false
         default: ""
+      same_runner:
+        description: "'alternate' or 'warm': how the javac-merapi jobs build both labels on the same machine (scripts/same-runner.sh)"
+        type: string
+        required: false
+        default: ""
       prefix:
         description: "Prefix of the result artifacts: 'confirm' for the second build of the suspect projects"
         type: string
@@ -60,6 +65,14 @@ jobs:
     name: "build (${{ matrix.id }} ${{ matrix.label }}: ${{ join(matrix.projects, ', ') }})"
     steps:
       - uses: actions/checkout@v7
+      - name: Machine and CPU benchmark (start)
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          JOB_ID: ${{ inputs.prefix }}-${{ matrix.id }}-${{ matrix.label }}
+          LABELS: ${{ matrix.label }}
+          PROJECTS: ${{ toJSON(matrix.projects) }}
+        run: python3 scripts/machine.py start "machines/$JOB_ID.json"
       # not setup-java with "distribution: temurin": api.adoptium.net blocks some runners (see the action)
       - uses: ./.github/actions/setup-jdk
         with: { version: "${{ matrix.jdk }}" }
@@ -104,11 +117,11 @@ jobs:
           cp "ecj-$JAR.jar" "$D/ecj-$JAR-SNAPSHOT.jar"
           echo "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>org.eclipse.jdt</groupId><artifactId>ecj</artifactId><version>$JAR-SNAPSHOT</version></project>" > "$D/ecj-$JAR-SNAPSHOT.pom"
       - uses: actions/download-artifact@v8.0.2
-        if: matrix.label == 'merapi'
+        if: contains(matrix.label, 'merapi')
         continue-on-error: true
         with: { name: merapi }
       - name: Install Merapi
-        if: matrix.label == 'merapi'
+        if: contains(matrix.label, 'merapi')
         env:
           MERAPI_MODE_INPUT: ${{ inputs.merapi_mode }}
         run: |
@@ -118,7 +131,7 @@ jobs:
           echo "MERAPI_MAVEN_JAR=$PWD/merapi-maven.jar" >> "$GITHUB_ENV"
           if [ "$MERAPI_MODE_INPUT" != fork ] && [ ! -f merapi-maven.jar ]; then echo "::warning::no merapi-maven jar: the Maven builds are reported as merapi missing"; fi
       - name: Install samply
-        if: matrix.label == 'merapi' && inputs.samply != 'false'
+        if: contains(matrix.label, 'merapi') && inputs.samply != 'false'
         continue-on-error: true
         env:
           SAMPLY_VERSION: 0.13.1
@@ -157,11 +170,20 @@ jobs:
           BASELINE: ${{ inputs.baseline }}
         run: bash scripts/baseline-ecj.sh "$BASELINE" "$HOME/.cache/ecj-baseline" "$HOME/.m2/repository/org/eclipse/jdt/ecj/$BASELINE"
       - uses: actions/cache/restore@v6
-        if: matrix.label != 'javac' && matrix.label != 'merapi'
+        if: matrix.label != 'javac' && !contains(matrix.label, 'merapi')
         with:
           path: ~/.cache/lombok-agent
           key: lombok-${{ hashFiles('scripts/lombok-agent.sh') }}
+      - name: "Build ${{ join(matrix.projects, ', ') }} (javac and Merapi on the same machine)"
+        if: matrix.label == 'javac-merapi'
+        env:
+          MODE: ${{ inputs.same_runner }}
+          SAMPLY_INPUT: ${{ inputs.samply }}
+          PROJECTS: ${{ toJSON(matrix.projects) }}
+          RUN_TESTS: ${{ inputs.tests == 'all' && 'all' || '' }}
+        run: bash scripts/same-runner.sh "$MODE"
       - name: "Build ${{ join(matrix.projects, ', ') }} (${{ matrix.label }})"
+        if: matrix.label != 'javac-merapi'
         env:
           BASELINE: ${{ inputs.baseline }}
           JFR: ${{ inputs.jfr }}
@@ -190,6 +212,13 @@ jobs:
           }
           export -f build
           jq -r '.[]' <<< "$PROJECTS" | xargs -P "$PARALLEL" -I{} bash -c 'build "$1"' _ {}
+      - name: Machine and CPU benchmark (end)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          JOB_ID: ${{ inputs.prefix }}-${{ matrix.id }}-${{ matrix.label }}
+        run: python3 scripts/machine.py end "machines/$JOB_ID.json"
       - name: Marker of the artifact
         if: always()
         # tells scripts/download-results.sh that the artifact is downloaded
@@ -202,6 +231,7 @@ jobs:
             results
             logs
             markers
+            machines
             classes
       - uses: actions/upload-artifact@v7
         if: always() && matrix.label == 'head'
@@ -211,10 +241,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Hottest functions of Merapi
-        if: always() && matrix.label == 'merapi' && inputs.samply != 'false'
+        if: always() && contains(matrix.label, 'merapi') && inputs.samply != 'false'
         run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] || echo --lib merapi) >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
-        if: always() && matrix.label == 'merapi'
+        if: always() && contains(matrix.label, 'merapi')
         with:
           name: samply-${{ matrix.id }}
           path: |

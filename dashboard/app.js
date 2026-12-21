@@ -7,12 +7,15 @@ const LABEL_NAMES = { baseline: 'Released ECJ', head: 'Head ECJ', javac: 'javac'
 const OPTIONAL_LABELS = ['merapi'];
 const labelsOf = (...sets) => LABELS.filter(l => !OPTIONAL_LABELS.includes(l) || sets.some(set => set?.[l]));
 const METRICS = [
-	['wall_s', 'Wall time', 's'], ['compile_s', 'Compile time', 's'], ['cpu_s', 'CPU time', 's'],
+	['wall_s', 'Wall time', 's'], ['compile_s', 'Compile time', 's'],
+	['compile_module_s', 'Compile time within the module', 's'], ['cpu_s', 'CPU time', 's'],
 	['rss_mb', 'Peak memory (RSS)', 'MB'], ['alloc_mb', 'Allocated', 'MB'], ['gc_count', 'GC count', ''],
 	['gc_pause_total_ms', 'GC pauses', 'ms'], ['gc_pause_max_ms', 'Longest GC pause', 'ms'], ['gc_cpu_s', 'GC CPU', 's'],
 	['heap_before_gc_peak_mb', 'Heap peak', 'MB'], ['classes', 'Classes loaded', ''], ['class_kb', 'Class files', 'KB'],
 ];
-const RATIO_METRICS = ['wall_s', 'compile_s', 'cpu_s', 'rss_mb', 'alloc_mb'];
+const RATIO_METRICS = ['wall_s', 'compile_s', 'compile_module_s', 'cpu_s', 'rss_mb', 'alloc_mb'];
+const RECENT_METRICS = ['compile_module_s'];
+const COMPILE_NOTE = 'Compile time ends at the next goal: after the last goal of a module it also holds the dependency resolution of the next module. Compile time within the module ends at the header of the next module; the older runs do not have it, nor the reactors built by several threads.';
 const COLORS = { baseline: '#8e7cc3', head: '#2f6fde', javac: '#e0892b', merapi: '#3f9d6b' };
 const app = document.getElementById('app');
 const cache = new Map();
@@ -467,12 +470,14 @@ async function viewPerf() {
 	const ranked = measured.slice().sort((a, b) => b.ratios.head_javac_wall_s - a.ratios.head_javac_wall_s);
 	// up to 20 slowest and 20 fastest, never the same project in both
 	const ranks = Math.min(20, Math.floor(ranked.length / 2));
+	const shownRatios = RATIO_METRICS.filter(k => !RECENT_METRICS.includes(k) || run.median?.[`head_javac_${k}`] != null);
 	app.innerHTML = `
 		<h1>Performance</h1>
 		${runHeader(run, summaryPath)}
-		<p class="muted">Builds that succeeded with both compilers. Each project is built once: its wall time includes the download of the dependencies that are not cached, its compile time does not. Below 0 %, head ECJ uses less than javac.</p>
+		<p class="muted">Builds that succeeded with both compilers. Each project is built once: its wall time includes the download of the dependencies that are not cached. Below 0 %, head ECJ uses less than javac.</p>
+		<p class="muted">${COMPILE_NOTE}</p>
 		<div class="tiles">
-			${RATIO_METRICS.map(k => tile(pct(run.median?.[`head_javac_${k}`]), `Median ${METRICS.find(m => m[0] === k)[1].toLowerCase()}, head ECJ vs javac`, { path: summaryPath, key: `head_javac_${k}` })).join('')}
+			${shownRatios.map(k => tile(pct(run.median?.[`head_javac_${k}`]), `Median ${METRICS.find(m => m[0] === k)[1].toLowerCase()}, head ECJ vs javac`, { path: summaryPath, key: `head_javac_${k}` })).join('')}
 			${RATIO_METRICS.filter(k => run.median?.[`merapi_javac_${k}`] != null).map(k => tile(pct(run.median[`merapi_javac_${k}`]), `Median ${METRICS.find(m => m[0] === k)[1].toLowerCase()}, Merapi vs javac`, { path: summaryPath, key: `merapi_javac_${k}` })).join('')}
 			${RATIO_METRICS.filter(k => run.median?.[`merapi_profiled_javac_${k}`] != null).map(k => tile(pct(run.median[`merapi_profiled_javac_${k}`]), `Median ${METRICS.find(m => m[0] === k)[1].toLowerCase()}, Merapi under samply vs javac (includes the profiler overhead)`, { path: summaryPath, key: `merapi_profiled_javac_${k}` })).join('')}
 			${tile(fmt(measured.length, 0), 'Projects measured')}
@@ -486,15 +491,16 @@ async function viewPerf() {
 		<div class="grid2">
 			<div><h2>Head ECJ slowest against javac</h2>${rankTable(run, ranked.slice(0, ranks))}</div>
 			<div><h2>Head ECJ fastest against javac</h2>${rankTable(run, ranked.slice(ranked.length - ranks).reverse())}</div>
-		</div>`;
+		</div>
+		${machinesTable(summary.machines)}`;
 
-	const names = RATIO_METRICS.map(k => METRICS.find(m => m[0] === k)[1]);
+	const names = shownRatios.map(k => METRICS.find(m => m[0] === k)[1]);
 	chart(document.getElementById('box'), {
 		tooltip: { trigger: 'item', formatter: p => p.seriesType === 'boxplot' ? `${p.name}<br>min ${pct(p.data[1])}<br>Q1 ${pct(p.data[2])}<br>median ${pct(p.data[3])}<br>Q3 ${pct(p.data[4])}<br>max ${pct(p.data[5])}` : '' },
 		grid: { left: 60, right: 16, top: 40, bottom: 50 },
 		xAxis: { type: 'category', data: names, axisLabel: { interval: 0, rotate: 20 } },
 		yAxis: { type: 'log', name: 'ECJ / javac', min: 0.01, max: 100 },
-		series: [{ type: 'boxplot', data: RATIO_METRICS.map(k => quartiles(measured.map(p => p.ratios[`head_javac_${k}`]))) },
+		series: [{ type: 'boxplot', data: shownRatios.map(k => quartiles(measured.map(p => p.ratios[`head_javac_${k}`]))) },
 			{ type: 'line', data: names.map(() => 1), symbol: 'none', lineStyle: { type: 'dashed' }, silent: true }],
 	});
 	scatter(document.getElementById('scatter'), measured, 'wall_s', 's');
@@ -504,7 +510,7 @@ async function viewPerf() {
 	chart(document.getElementById('trend-perf'), {
 		tooltip: { trigger: 'axis', valueFormatter: pct }, legend: { bottom: 0 }, grid: { left: 60, right: 16, top: 34, bottom: 60 },
 		xAxis: { type: 'category', data: trend.map(r => (r.date || r.id).slice(0, 10)) }, yAxis: { type: 'value', name: 'ECJ / javac' },
-		series: RATIO_METRICS.map((k, i) => ({ name: names[i], type: 'line', data: trend.map(r => r.median?.[`head_javac_${k}`] ?? null) })),
+		series: RATIO_METRICS.map(k => ({ name: METRICS.find(m => m[0] === k)[1], type: 'line', data: trend.map(r => r.median?.[`head_javac_${k}`] ?? null) })),
 	}).on('click', p => { location.hash = href('perf', null, { run: trend[p.dataIndex].id }); });
 }
 
@@ -519,6 +525,27 @@ function scatter(el, projects, key, unit) {
 		series: [{ type: 'scatter', symbolSize: 7, color: COLORS.head, data: points },
 			{ type: 'line', data: [[Math.min(...points.map(p => p[0]), 1), Math.min(...points.map(p => p[0]), 1)], [max, max]], symbol: 'none', lineStyle: { type: 'dashed' }, silent: true }],
 	}).on('click', p => { if (p.seriesType === 'scatter') location.hash = href('project', p.data[2], { tab: 'perf' }); });
+}
+
+function machinesTable(machines) {
+	if (!machines) return '';
+	const models = new Map();
+	for (const m of Object.values(machines)) models.set(m.cpu, [...(models.get(m.cpu) || []), m]);
+	const slow = Object.entries(machines).filter(([, m]) => m.warnings.length);
+	return `<h2>Machines</h2>
+		<p class="muted">The benchmark is the same short computation at the start and at the end of each job: lower is faster.</p>
+		<div class="table-wrap"><table><thead><tr><th>CPU</th><th class="num">Jobs</th><th class="num">Median benchmark</th></tr></thead>
+			<tbody>${[...models].sort((a, b) => b[1].length - a[1].length).map(([cpu, list]) => `<tr><td>${esc(cpu)}</td><td class="num">${fmt(list.length, 0)}</td>
+				<td class="num">${fmt(quartiles(list.map(m => m.start_s))?.[2], 3)} s</td></tr>`).join('')}</tbody></table></div>
+		${slow.length ? `<p>Slow or unstable machines: ${slow.map(([job, m]) => `${esc(job)} (${esc(m.warnings.join(', '))})`).join('; ')}</p>` : ''}`;
+}
+
+function machineRow(shown, entry, machines, merapi) {
+	if (!machines || !shown.some(l => machines[entry.labels[l]?.machine])) return '';
+	return `<tr><td>Machine</td>${shown.map(l => {
+		const m = machines[entry.labels[l]?.machine];
+		return `<td class="num">${m ? `${esc(m.cpu)}<br><span class="muted">benchmark ${fmt(m.start_s, 3)} → ${fmt(m.end_s, 3)} s</span>${m.warnings.length ? `<br><span class="worse">${esc(m.warnings.join(', '))}</span>` : ''}` : ''}</td>`;
+	}).join('')}<td></td>${merapi ? '<td></td>' : ''}</tr>`;
 }
 
 function rankTable(run, rows) {
@@ -585,7 +612,7 @@ async function viewProject(name) {
 	const el = document.getElementById('tab');
 	if (tab === 'errors') el.innerHTML = projectErrors(run, name, entry, detail, family);
 	if (tab === 'diff') el.innerHTML = projectDiff(run, name, entry, detail);
-	if (tab === 'perf') projectPerf(el, run, name, entry);
+	if (tab === 'perf') projectPerf(el, run, name, entry, summary.machines);
 	if (tab === 'history') projectHistory(el, name, history);
 }
 
@@ -608,7 +635,7 @@ function projectDiff(run, name, entry, detail) {
 	return list('New errors, head ECJ only', detail.new, detail.new_count, 'head') + list('Gone errors, released ECJ only', detail.fixed, detail.fixed_count, 'baseline');
 }
 
-function projectPerf(el, run, name, entry) {
+function projectPerf(el, run, name, entry, machines) {
 	const measured = l => entry.labels[l]?.measured;
 	const shown = labelsOf(entry.labels);
 	const profiled = Object.keys(entry.ratios).some(k => k.startsWith('merapi_profiled_javac_'));
@@ -618,11 +645,13 @@ function projectPerf(el, run, name, entry) {
 		<tbody>${METRICS.map(([key, title, unit]) => `<tr><td>${title}</td>${shown.map(l => {
 			const v = entry.labels[l]?.metrics?.[key];
 			return `<td class="num">${v == null ? '' : rawButton(`${fmt(v)} ${unit}`, rawPath(run, name, l, 'metrics'), { key, small: true, fallback: entry.artifacts?.[l] })}</td>`;
-		}).join('')}<td class="num">${entry.ratios[`head_javac_${key}`] != null ? ratioCell(run, entry, key) : ''}</td>${merapi ? `<td class="num">${entry.ratios[`${merapiKey}_${key}`] != null ? pct(entry.ratios[`${merapiKey}_${key}`]) : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+		}).join('')}<td class="num">${entry.ratios[`head_javac_${key}`] != null ? ratioCell(run, entry, key) : ''}</td>${merapi ? `<td class="num">${entry.ratios[`${merapiKey}_${key}`] != null ? pct(entry.ratios[`${merapiKey}_${key}`]) : ''}</td>` : ''}</tr>`).join('')}${machineRow(shown, entry, machines, merapi)}</tbody></table></div>
+		<p class="muted">${COMPILE_NOTE}</p>
+		${shown.some(l => entry.labels[l]?.same_runner) ? `<p class="muted">Built one after the other on the same machine: ${shown.filter(l => entry.labels[l]?.same_runner).sort((a, b) => entry.labels[a].same_runner.position - entry.labels[b].same_runner.position).map(l => LABEL_NAMES[l]).join(', then ')}${shown.some(l => entry.labels[l]?.same_runner?.warmed) ? ', after a build that is not measured' : ' (the second one finds the dependencies in the local repository)'}.</p>` : ''}
 		${profiled ? '<p class="muted">Merapi ran under samply in this run: its times include the overhead of the profiler.</p>' : ''}
 		<p class="muted">${shown.filter(l => entry.labels[l] && !measured(l)).map(l => LABEL_NAMES[l]).join(', ') ? `Not measured (so not compared): ${shown.filter(l => entry.labels[l] && !measured(l)).map(l => LABEL_NAMES[l]).join(', ')}.` : ''}</p>
 		<div class="card"><div class="chart" id="perf-bars"></div></div>`;
-	const keys = ['wall_s', 'compile_s', 'cpu_s', 'gc_cpu_s'];
+	const keys = ['wall_s', 'compile_s', 'compile_module_s', 'cpu_s', 'gc_cpu_s'].filter(k => !RECENT_METRICS.includes(k) || shown.some(l => entry.labels[l]?.metrics?.[k] != null));
 	const mem = ['rss_mb', 'alloc_mb', 'heap_before_gc_peak_mb'];
 	chart(document.getElementById('perf-bars'), {
 		tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } }, legend: { top: 0 },

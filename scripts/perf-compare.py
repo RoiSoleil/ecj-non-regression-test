@@ -12,7 +12,11 @@ import html
 import json
 import math
 import pathlib
+import statistics
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import machine  # noqa: E402
 
 parser = argparse.ArgumentParser(description='Compares javac and ECJ builds.')
 parser.add_argument('results')
@@ -25,11 +29,12 @@ NAME = 'Merapi' if ecj == 'merapi' else 'ECJ'
 TIE = 0.05
 
 # (key, title, unit, decimals): lower is better for all of them
-METRICS = [('wall_s', 'Wall time', 's', 1), ('compile_s', 'Compile time', 's', 1), ('cpu_s', 'CPU time', 's', 1),
+METRICS = [('wall_s', 'Wall time', 's', 1), ('compile_s', 'Compile time', 's', 1),
+           ('compile_module_s', 'Compile time within the module', 's', 1), ('cpu_s', 'CPU time', 's', 1),
            ('rss_mb', 'Peak memory', 'MB', 0), ('gc_pause_total_ms', 'GC pauses', 'ms', 0),
            ('gc_cpu_s', 'GC CPU', 's', 1), ('alloc_mb', 'Allocated', 'MB', 0)]
 if NAME == 'Merapi':
-    METRICS = [metric for metric in METRICS if metric[0] in ('wall_s', 'compile_s', 'cpu_s')]
+    METRICS = [metric for metric in METRICS if metric[0] in ('wall_s', 'compile_s', 'compile_module_s', 'cpu_s')]
 
 
 def load(name, label):
@@ -77,7 +82,7 @@ for name in sorted({p.name.rsplit('-', 1)[0] for p in results.glob(f'*-{javac}.m
     r = {k: ratio(j, e, k) for k, *_ in METRICS if j.get(k) is not None and e.get(k) is not None}
     # the speed of the compiler itself when it was measured (the compiler plugin alone), else the whole build
     score = 'compile_s' if 'compile_s' in r and j['compile_s'] > 0 and e['compile_s'] > 0 else 'wall_s'
-    rows.append({'name': f"{name} (profiled: {e['profiler']})" if e.get('profiler') else name, 'j': j, 'e': e, 'r': r,
+    rows.append({'project': name, 'name': f"{name} (profiled: {e['profiler']})" if e.get('profiler') else name, 'j': j, 'e': e, 'r': r,
                  'score': score})
 profiled = [row for row in rows if row['e'].get('profiler')]
 overall = [row for row in rows if not row['e'].get('profiler')] or rows
@@ -99,12 +104,56 @@ for k, *_ in METRICS:
         geo[k] = math.exp(sum(math.log(max(v, 1e-6)) for v in values) / len(values))
 shown = [m for m in METRICS if m[0] in geo]
 
+machines = machine.load(results.parent / 'machines')
+warnings = machine.assess(machines)
+
+
+def speedups(key, among):
+    pairs = [(row['j'][key], row['e'][key]) for row in among if (row['j'].get(key) or 0) > 0 and (row['e'].get(key) or 0) > 0]
+    values = [j / e for j, e in pairs]
+    return {'projects': len(pairs), 'javac': sum(j for j, _ in pairs), 'other': sum(e for _, e in pairs),
+            'median': statistics.median(values), 'three': sum(value >= 3 for value in values)} if pairs else None
+
+
+def machines_of(row):
+    return machines.get((row['project'], javac)), machines.get((row['project'], ecj))
+
+
+COMPILE_NOTE = ('Compile time ends at the next goal: after the last goal of a module it also holds the dependency resolution '
+                'of the next module. Compile time within the module ends at the header of the next module; it is not '
+                'measured in the reactors built by several threads, whose output is interleaved.')
+both = [(row, *machines_of(row)) for row in rows]
+both = [(row, j, e) for row, j, e in both if j and e]
+same_cpu = [row for row, j, e in both if machine.model(j) == machine.model(e) != 'unknown CPU']
+same_machine = [row for row, j, e in both if j is e]
+speed_rows = [(title + suffix, speedups(key, [row for row in among if bool(row['e'].get('profiler')) == is_profiled]))
+              for suffix, is_profiled in (('', False), (f' ({NAME} profiled)', True))
+              for title, key, among in
+              (('Compile time', 'compile_s', rows),
+               ('Compile time within the module', 'compile_module_s', rows),
+               ('Compile time within the module, same CPU model', 'compile_module_s', same_cpu),
+               ('Compile time within the module, same machine', 'compile_module_s', same_machine))]
+speed_rows = [(title, figures) for title, figures in speed_rows if figures]
+cpu_rows = []
+for name in sorted({machine.model(record) for record in machines.values()}):
+    records = [record for record in machine.distinct(machines) if machine.model(record) == name]
+    speeds = [value for value in map(machine.speed, records) if value]
+    cpu_rows.append((name, sum(javac in record['labels'] for record in records),
+                     sum(ecj in record['labels'] for record in records), statistics.median(speeds) if speeds else None))
+machine_notes = [f'{job}: ' + ', '.join(found) for job, found in sorted(warnings.items())]
+pair_modes = {'warm' if row[side]['same_runner'].get('warmed') else 'alternate'
+              for row in rows for side in 'je' if row[side].get('same_runner')}
+PAIR_NOTE = ('The two compilers of some projects ran one after the other on the same machine, in an order that changes with the project'
+             + (', after a build that is not measured.' if pair_modes == {'warm'} else
+                ': the second build finds the dependencies in the local repository, do not compare their wall times.')) if pair_modes else ''
+
+
 # ---- Markdown (GitHub step summary) ----
 def warm(row):
     """'yes' when both measured builds came after a warm-up build, 'no' when none did, else which one did."""
     if 'warmup' not in row['j'] or 'warmup' not in row['e']:
         return 'unknown'   # results written before the field existed
-    j, e = row['j']['warmup'], row['e']['warmup']
+    j, e = (row[side]['warmup'] or (row[side].get('same_runner') or {}).get('warmed') for side in 'je')
     return 'yes' if j and e else 'no' if not j and not e else 'javac only' if j else f'{NAME} only'
 
 
@@ -128,6 +177,13 @@ if rows:
           f"⚪ tie (±{TIE:.0%}): **{wins['tie']}**  ")
     print(f'Overall (geometric mean, {NAME} against javac): ' + ' · '.join(
         f'{title.lower()} {pct(geo[k])}' for k, title, *_ in shown) + '\n')
+    if speed_rows:
+        print(f'| Speed | Projects | javac total | {NAME} total | Median javac / {NAME} | At least 3× |\n|---|--:|--:|--:|--:|--:|')
+        for title, figures in speed_rows:
+            print(f"| {title} | {figures['projects']} | {figures['javac']:.1f} s | {figures['other']:.1f} s | {figures['median']:.3f}× | {figures['three']} |")
+        print(f'\n{COMPILE_NOTE}\n')
+    if PAIR_NOTE:
+        print(f'{PAIR_NOTE}\n')
     print(f'A negative figure means {NAME} needs less than javac (time, memory, GC), so lower is better for {NAME}.')
     print('Fastest = the compile time of the compiler plugin when it was measured (Time of: compile), else the wall time of the whole build (Time of: build).')
     print(f'Each figure is the median of the measured builds (Runs: javac / {NAME}); the classes produced tell whether both did the same work (⚠️: more than 10 % apart; ECJ makes a few classes less than javac).\n')
@@ -143,6 +199,15 @@ if skipped:
     print(f"\nNot compared (a build failed or was not run): {', '.join(skipped)}")
 if suspects:
     print(f"\n⚠️ Suspect: a successful build that produced no class files (not compared): {', '.join(sorted(suspects))}")
+
+if cpu_rows:
+    print(f'\n### Machines\n\n{len(same_cpu)} of the {len(both)} projects compared with a known machine ran on the same CPU model with both compilers, '
+          f'{len(same_machine)} on the same machine.\n')
+    print(f'| CPU | javac jobs | {NAME} jobs | Benchmark (median, lower is faster) |\n|---|--:|--:|--:|')
+    for name, javac_jobs, other_jobs, seconds in cpu_rows:
+        print(f"| {name} | {javac_jobs} | {other_jobs} | {f'{seconds:.3f} s' if seconds else '–'} |")
+    if machine_notes:
+        print('\n⚠️ Slow or unstable machines: ' + '; '.join(machine_notes))
 
 # ---- HTML report ----
 if html_path:
@@ -189,6 +254,18 @@ if html_path:
                     if skipped else '')
     skipped_note += (f'<p class="note">⚠️ Suspect: a successful build that produced no class files (not compared): '
                      f'{html.escape(", ".join(sorted(suspects)))}.</p>' if suspects else '')
+    speed_table = (f'<h2>Speed, javac time divided by {NAME} time</h2><div class="card scroll"><table><thead><tr><th>Metric</th><th>Projects</th>'
+                   f'<th>javac total</th><th>{NAME} total</th><th>Median</th><th>At least 3×</th></tr></thead><tbody>'
+                   + ''.join(f'<tr><th scope="row">{title}</th><td>{figures["projects"]}</td><td>{fmt(figures["javac"], 1)} s</td>'
+                             f'<td>{fmt(figures["other"], 1)} s</td><td>{figures["median"]:.3f}×</td><td>{figures["three"]}</td></tr>'
+                             for title, figures in speed_rows)
+                   + f'</tbody></table></div><p class="note">{COMPILE_NOTE} {PAIR_NOTE}</p>') if speed_rows else ''
+    machine_table = (f'<h2>Machines</h2><div class="card scroll"><table><thead><tr><th>CPU</th><th>javac jobs</th><th>{NAME} jobs</th>'
+                     '<th>Benchmark (median, lower is faster)</th></tr></thead><tbody>'
+                     + ''.join(f'<tr><th scope="row">{html.escape(name)}</th><td>{javac_jobs}</td><td>{other_jobs}</td>'
+                               f'<td>{f"{seconds:.3f} s" if seconds else "–"}</td></tr>' for name, javac_jobs, other_jobs, seconds in cpu_rows)
+                     + '</tbody></table></div>'
+                     + (f'<p class="note">⚠️ Slow or unstable machines: {html.escape("; ".join(machine_notes))}</p>' if machine_notes else '')) if cpu_rows else ''
     pathlib.Path(html_path).write_text(f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>javac against {NAME}</title>
@@ -245,6 +322,8 @@ tbody th {{ font-weight:600; }}
 </div>
 <h2>Overall, {NAME} compared with javac (geometric mean; negative: {NAME} needs less)</h2>
 <div class="stats">{overall}</div>
+{speed_table}
+{machine_table}
 <h2>All metrics (javac / {NAME}, the better one underlined; lower is better)</h2>
 <div class="card scroll"><table><thead><tr><th>Project</th><th>Fastest</th><th>Time of</th><th>Warm-up</th><th>Runs</th>{head_cells}<th>Classes</th></tr></thead><tbody>{body}</tbody></table></div>
 {skipped_note}

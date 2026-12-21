@@ -26,20 +26,22 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import causes  # noqa: E402
+import machine  # noqa: E402
 import test_runs  # noqa: E402
 
 LABELS = ('baseline', 'head', 'javac')
 OPTIONAL_LABELS = ('merapi',)
+PAIR = ('javac', 'merapi')
 DEFAULT_JDK = '27'  # keep in sync with ecj-build.yml
 NO_RESULT = 3  # exit status
 DOWNLOAD_FAILED = 'download failed'
 GIT_FILE_MAX = 95_000_000  # GitHub refuses a file over 100 MB
 LOG_MAX = 500_000_000  # bytes of a log (a gzipped log is about 10 times smaller)
 # metrics shown on the dashboard; lower is better for all of them
-METRICS = ('wall_s', 'compile_s', 'cpu_s', 'rss_mb', 'alloc_mb', 'gc_count', 'gc_pause_total_ms', 'gc_pause_max_ms',
+METRICS = ('wall_s', 'compile_s', 'compile_module_s', 'cpu_s', 'rss_mb', 'alloc_mb', 'gc_count', 'gc_pause_total_ms', 'gc_pause_max_ms',
            'gc_cpu_s', 'heap_before_gc_peak_mb', 'classes', 'class_kb')
 # the metrics kept in the history of a project
-HISTORY_METRICS = ('wall_s', 'compile_s', 'cpu_s', 'rss_mb', 'alloc_mb')
+HISTORY_METRICS = ('wall_s', 'compile_s', 'compile_module_s', 'cpu_s', 'rss_mb', 'alloc_mb')
 # a project page keeps this many examples of errors per label and family; the raw .errors file has all of them
 EXAMPLES = 20
 # and at most this many new or gone errors
@@ -152,10 +154,11 @@ def job_links(jobs, plan):
     links = {}
     for job in jobs:
         name = job.get('name', '')
-        match = re.search(r'build \((g\d+) (\w+)', name)
+        match = re.search(r'build \((g\d+) ([\w-]+)', name)
         if match:
             for project in plan.get(match.group(1), []):
-                links[(project, match.group(2))] = job.get('html_url')
+                for label in match.group(2).split('-'):
+                    links[(project, label)] = job.get('html_url')
             continue
         match = re.search(r'build \(([^,]+), ([^)]+)\)$', name)
         if match:
@@ -191,6 +194,19 @@ def artifact_links(artifacts, repo, run_id):
     return {artifact['name']: f'https://github.com/{repo}/actions/runs/{run_id}/artifacts/{artifact["id"]}'
             for artifact in sorted(artifacts, key=lambda artifact: artifact.get('id', 0))
             if 'name' in artifact and 'id' in artifact}
+
+
+def machine_summary(*sets):
+    summary = {}
+    for records in sets:
+        warnings = machine.assess(records)
+        for record in machine.distinct(records):
+            summary[record['job']] = {
+                'cpu': machine.model(record), 'cpus': (record.get('cpu') or {}).get('cpus'), 'memory_mb': record.get('memory_mb'),
+                'labels': record['labels'], 'image': (record.get('image') or {}).get('version', ''),
+                'start_s': (record.get('start') or {}).get('single_s'), 'end_s': (record.get('end') or {}).get('single_s'),
+                'warnings': warnings.get(record['job'], [])}
+    return summary
 
 
 def write_json(path, data):
@@ -253,8 +269,10 @@ def main():
     confirmation = json.loads(confirmation_file.read_text()) if confirmation_file.exists() else {}
     known_file = results / 'known.json'
     known = json.loads(known_file.read_text()) if known_file.exists() else {}
-    cause_counts = {}
+    machines = machine.load(results.parent / 'machines')
     confirm = pathlib.Path(options.confirm) if options.confirm else None
+    confirm_machines = machine.load(confirm / 'machines') if confirm else {}
+    cause_counts = {}
 
     def from_confirm(name, label):
         return bool(confirm) and label in ('baseline', 'head') \
@@ -302,6 +320,8 @@ def main():
         if from_confirm(name, label):
             return artifacts.get(f'confirm-{confirm_ids[name]}-{label}') if name in confirm_ids else None
         # result-<group>-<label> holds the results of the projects of a group (older runs: result-<project>-<label>)
+        if name in groups and label in PAIR and f'result-{groups[name]}-{"-".join(PAIR)}' in artifacts:
+            return artifacts[f'result-{groups[name]}-{"-".join(PAIR)}']
         return artifacts.get(f'result-{groups[name]}-{label}') if name in groups else artifacts.get(f'result-{name}-{label}')
 
     def jfr_artifact(name):
@@ -341,8 +361,8 @@ def main():
 
     summary_projects = []
     families = {}  # family -> {label: count, projects: {label: set}}
-    ratios = {'wall_s': [], 'compile_s': [], 'cpu_s': [], 'rss_mb': [], 'alloc_mb': []}
-    merapi_ratios = {key: [] for key in ('wall_s', 'compile_s', 'cpu_s')}
+    ratios = {'wall_s': [], 'compile_s': [], 'compile_module_s': [], 'cpu_s': [], 'rss_mb': [], 'alloc_mb': []}
+    merapi_ratios = {key: [] for key in ('wall_s', 'compile_s', 'compile_module_s', 'cpu_s')}
     merapi_profiled_ratios = {key: [] for key in merapi_ratios}
     head_vs_base = []
     totals = {label: {'success': 0, 'failed': 0, 'other': 0, 'inconclusive': 0, 'missing': 0, 'errors': 0} for label in run_labels}
@@ -444,6 +464,8 @@ def main():
                 # since the warm-up build is gone every build is measured (its wall time may include downloads); the
                 # older results were only measured after a warm-up build, offline
                 'measured': not metrics.get('shared_runner') and bool(metrics.get('single_build') or (metrics.get('warmup') and metrics.get('offline'))),
+                **({'same_runner': metrics['same_runner']} if metrics.get('same_runner') else {}),
+                **({'machine': used['job']} if (used := (confirm_machines if from_confirm(name, label) else machines).get((name, label))) else {}),
                 'raw': sorted(files),  # the raw files the site has: the dashboard links to the others on GitHub
             }
             # the test run of the build (projects.json test, scripts/run-project.sh), when it ran its tests
@@ -540,7 +562,9 @@ def main():
     if any(merapi_profiled_ratios.values()):
         run['median'].update({f'merapi_profiled_javac_{key}': median(values)
                               for key, values in merapi_profiled_ratios.items()})
-    write_json(run_dir / 'summary.json', {'run': run, 'projects': summary_projects, 'families': family_list})
+    write_json(run_dir / 'summary.json', {
+        'run': run, 'projects': summary_projects, 'families': family_list,
+        **({'machines': machine_summary(machines, confirm_machines)} if machines or confirm_machines else {})})
 
     # the list of runs, newest first
     runs_path = site / 'data' / 'runs.json'
