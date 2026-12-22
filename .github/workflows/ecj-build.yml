@@ -215,6 +215,9 @@ jobs:
             if [ "$LABEL" = head ] && [ "$JFR" != false ]; then export JFR_FILE="$PWD/jfr/$1.jfr"; fi
             if [ "$LABEL" = merapi ] && [ "$SAMPLY_INPUT" != false ]; then export SAMPLY_DIR="$PWD/samply"; fi
             bash scripts/run-project.sh "$1" "$LABEL" "$VERSION" || echo "::warning::the build script of $1 failed"
+            if [ "$(cat "results/$1-$LABEL.status" 2>/dev/null)" != success ]; then
+              printf '::group::End of the log of %s\n%s\n::endgroup::\n' "$1" "$(tail -60 "logs/$1-$LABEL.log" | cut -c1-500)"
+            fi
           }
           export -f build
           jq -r '.[]' <<< "$PROJECTS" | xargs -P "$PARALLEL" -I{} bash -c 'build "$1"' _ {}

@@ -376,7 +376,7 @@ The JDK project needs a JDK with `lib/src.zip`; otherwise set `JDK_SRC_DIR` to a
 * Adoptium does not publish every JDK for every platform: no JDK 27 for macOS x64, and for Windows arm64 only JDK 21, an
   update behind. `jdk-downloads.json` holds the archives of each platform, and `scripts/plan.py` leaves out the
   projects whose `jdk` the platform does not have (the summary of the `setup` job names them).
-* The scripts are the same on every platform: the `setup-platform` action installs bash 5 and the GNU tools on macOS,
+* The scripts are the same on every platform: the `setup-platform` action installs bash 5 and the GNU tools (from conda-forge) on macOS,
   Windows runs them in Git Bash, and `scripts/platform.sh` holds what differs. `scripts/measure.py` replaces
   `/usr/bin/time` on macOS and Windows; the peak memory is not measured on Windows.
 * The samply profiles of Merapi are recorded on Linux only.

@@ -32,5 +32,5 @@ if [ -n "${3:-}" ]; then
   mkdir -p "$(dirname "$JAR")"
   cp "$BUILT" "$JAR.$$"
   mv -f "$JAR.$$" "$JAR"
-  echo "built $JAR ($(unzip -l "$JAR" | grep -c 'merapi_jni\.') native libraries) from $(git -C "$SRC" rev-parse --short HEAD)"
+  echo "built $JAR ($(jar tf "$(native_path "$JAR")" | grep -c 'merapi_jni\.') native libraries) from $(git -C "$SRC" rev-parse --short HEAD)"
 fi

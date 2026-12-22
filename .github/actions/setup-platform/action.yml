@@ -9,19 +9,29 @@ runs:
     - if: runner.os == 'macOS'
       shell: bash
       env:
-        HOMEBREW_NO_AUTO_UPDATE: "1"
-        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        VERSION: 2.3.3-0
+        SHA256_X64: d61b4b752be3464e7162688f568327888cd826c5ec14462e44f42816660e77fd
+        SHA256_ARM64: aa23d0e01d6f492f43aa86720c0f4c8db91978b81f8af46a852f6c4fcf6737d5
+      # from conda-forge: Homebrew has no binaries for macOS x64 any more, and took more than 8 minutes to build them
       run: |
-        TOOLS="bash coreutils findutils gnu-sed grep gawk"
+        if [ "$RUNNER_ARCH" = ARM64 ]; then P=osx-arm64 SHA256=$SHA256_ARM64; else P=osx-64 SHA256=$SHA256_X64; fi
+        M="$RUNNER_TEMP/micromamba"
+        curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$M" "https://github.com/mamba-org/micromamba-releases/releases/download/$VERSION/micromamba-$P"
+        echo "$SHA256  $M" | shasum -a 256 -c -
+        chmod +x "$M"
         for attempt in 1 2 3; do
-          brew install --quiet $TOOLS && break
+          "$M" create -y -q --no-rc --override-channels -c conda-forge -r "$RUNNER_TEMP/mamba" -p "$HOME/harness-tools" \
+            bash coreutils findutils sed grep gawk && break
           [ "$attempt" = 3 ] && { echo "::error::cannot install the GNU tools"; exit 1; }
           sleep $((attempt * 30))
         done
-        for tool in $TOOLS; do
-          D="$(brew --prefix "$tool")"
-          if [ -d "$D/libexec/gnubin" ]; then echo "$D/libexec/gnubin"; else echo "$D/bin"; fi >> "$GITHUB_PATH"
-        done
+        # only these tools: the environment also holds the libraries and programs that they depend on
+        mkdir -p "$HOME/harness-bin"
+        for package in bash coreutils findutils sed grep gawk; do
+          jq -r '.files[] | select(startswith("bin/"))' "$HOME/harness-tools/conda-meta/$package"-[0-9]*.json
+        done | while IFS= read -r file; do ln -sf "$HOME/harness-tools/$file" "$HOME/harness-bin/"; done
+        echo "$HOME/harness-bin" >> "$GITHUB_PATH"
+        "$HOME/harness-bin/bash" --version | head -1
     - if: runner.os == 'Windows'
       shell: bash
       run: |

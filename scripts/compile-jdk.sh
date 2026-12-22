@@ -6,7 +6,11 @@ MODULES="${JDK_MODULES:-java.base java.xml java.net.http java.desktop}"
 if [ -n "${JDK_SRC_DIR:-}" ]; then
   ln -sfn "$JDK_SRC_DIR" src
 elif [ -f "$JAVA_HOME/lib/src.zip" ]; then
-  [ -d src ] || unzip -q "$JAVA_HOME/lib/src.zip" -d src   # the measured build runs again in the same directory
+  # the measured build runs again in the same directory; Git Bash has no unzip
+  if [ -d src ]; then :
+  elif command -v unzip >/dev/null; then unzip -q "$JAVA_HOME/lib/src.zip" -d src
+  else mkdir src && (cd src && "$JAVA_HOME/bin/jar" xf "$JAVA_HOME/lib/src.zip")
+  fi
 else
   echo "no JDK sources: set JDK_SRC_DIR or use a JDK that ships lib/src.zip" >&2
   exit 1
