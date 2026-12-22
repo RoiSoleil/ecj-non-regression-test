@@ -333,6 +333,8 @@ jobs:
             merapi
             merapi.exe
             merapi-javac.exe
+            merapi.pdb
+            merapi_jni.pdb
             merapi-maven.jar
           if-no-files-found: warn
 

@@ -143,7 +143,7 @@ jobs:
           echo "MERAPI_MODE=${MERAPI_MODE_INPUT:-in-process}" >> "$GITHUB_ENV"
           echo "MERAPI_MAVEN_JAR=$PWD/merapi-maven.jar" >> "$GITHUB_ENV"
           if [ "$MERAPI_MODE_INPUT" != fork ] && [ ! -f merapi-maven.jar ]; then echo "::warning::no merapi-maven jar: the Maven builds are reported as merapi missing"; fi
-      # Linux only: scripts/samply-record.sh needs /proc, and samply other rights on macOS and Windows
+      # Linux and Windows x64: samply needs a signed binary on macOS, and has none for Windows arm64
       - name: Install samply
         if: matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Linux'
         continue-on-error: true
@@ -160,6 +160,33 @@ jobs:
           sudo sysctl -w kernel.perf_event_paranoid=-1
           "$D/samply" --version
           echo "SAMPLY=$D/samply" >> "$GITHUB_ENV"
+      - name: Install samply and xperf
+        if: matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Windows' && runner.arch == 'X64'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          SAMPLY_VERSION: 0.13.1
+          SAMPLY_SHA256: 8fed74dac18197bbb2520125b0199255e09709bed7903a7672a06225a5d7e976
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $D = "$env:RUNNER_TEMP\samply"
+          New-Item -ItemType Directory -Force $D | Out-Null
+          Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 10 -OutFile "$D\samply.zip" "https://github.com/mstange/samply/releases/download/samply-v$env:SAMPLY_VERSION/samply-x86_64-pc-windows-msvc.zip"
+          if ((Get-FileHash "$D\samply.zip").Hash -ne $env:SAMPLY_SHA256) { throw 'samply: wrong checksum' }
+          Expand-Archive -Force "$D\samply.zip" $D
+          $samply = (Get-ChildItem -Recurse $D -Filter samply.exe | Select-Object -First 1).FullName
+          # samply records through xperf, of the Windows Performance Toolkit
+          $xperf = "${env:ProgramFiles(x86)}\Windows Kits\10\Windows Performance Toolkit\xperf.exe"
+          if (-not (Test-Path $xperf)) {
+            Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 10 -OutFile "$D\adksetup.exe" 'https://go.microsoft.com/fwlink/?linkid=2243390'
+            $signature = Get-AuthenticodeSignature "$D\adksetup.exe"
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'adksetup.exe is not signed by Microsoft' }
+            $setup = Start-Process -Wait -PassThru "$D\adksetup.exe" '/quiet /norestart /ceip off /features OptionId.WindowsPerformanceToolkit'
+            if (-not (Test-Path $xperf)) { throw "no xperf after adksetup.exe, exit code $($setup.ExitCode)" }
+          }
+          & $samply --version
+          "SAMPLY=$($samply -replace '\\', '/')" >> $env:GITHUB_ENV
+          "SAMPLY_SYMBOLS=$($env:GITHUB_WORKSPACE -replace '\\', '/')" >> $env:GITHUB_ENV
       # the class files to keep for the javap diff, in the second builds of the projects whose class files differ
       # (the keep field that the suspects job of ecj-matrix.yml adds to their job)
       - name: List the class files to keep
@@ -242,8 +269,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Hottest functions of Merapi
-        if: always() && matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Linux'
-        run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] || echo --lib merapi) >> "$GITHUB_STEP_SUMMARY" || true
+        if: always() && matrix.label == 'merapi' && inputs.samply != 'false' && runner.os != 'macOS'
+        # on Windows the profiles always hold the whole build
+        run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] && [ "$RUNNER_OS" = Linux ] || echo --lib merapi) | tee -a "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         if: always() && matrix.label == 'merapi'
         with:

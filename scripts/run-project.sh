@@ -99,7 +99,7 @@ export MERAPI_JAVAC="" MERAPI_INVOCATIONS="" MERAPI_MODE="${MERAPI_MODE:-in-proc
 if [ "$ECJ_VERSION" = merapi ]; then
   JDK_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(realpath "$(command -v java)")")")}"
   SAMPLY_PREFIX=""
-  if [ -n "${SAMPLY_DIR:-}" ] && [ -n "${SAMPLY:-}" ] && [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le -1 ]; then
+  if [ -n "${SAMPLY_DIR:-}" ] && [ -n "${SAMPLY:-}" ] && { [ "$PLATFORM_OS" = windows ] || [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le -1 ]; }; then
     mkdir -p "$SAMPLY_DIR/$NAME"
     SAMPLY_PREFIX="$SAMPLY_DIR/$NAME/merapi"
   fi
@@ -310,7 +310,11 @@ export MAVEN_OPTS="${MAVEN_OPTS:-} $HEAP_OPTS -Xss4m -Dgrape.config=$ROOT/settin
 SAMPLY_MAVEN=""
 if [ "$ECJ_VERSION" = merapi ] && [ "$MERAPI_MODE" != fork ]; then
   export MAVEN_OPTS="$MAVEN_OPTS --enable-native-access=ALL-UNNAMED"
-  if [ -n "$SAMPLY_PREFIX" ] && grep -qE '(^|[ /;&(])mvnw?( |$)' <<<"$CMD"; then
+  # on Windows the whole build of every project, also of those that fork Merapi (Gradle, the JDK): samply records the
+  # system there, one recording at a time; and its JVM has no perf map
+  if [ -n "$SAMPLY_PREFIX" ] && [ "$PLATFORM_OS" = windows ]; then
+    SAMPLY_MAVEN="$SAMPLY_DIR/$NAME/maven.json.gz"
+  elif [ -n "$SAMPLY_PREFIX" ] && grep -qE '(^|[ /;&(])mvnw?( |$)' <<<"$CMD"; then
     SAMPLY_MAVEN="$SAMPLY_DIR/$NAME/maven.json.gz"
     export MAVEN_OPTS="$MAVEN_OPTS -XX:+UnlockDiagnosticVMOptions -XX:+DumpPerfMapAtExit"
   fi
@@ -404,7 +408,13 @@ measured_build() {
   # a build that hangs (HummerRisk waited 3.5 hours for nothing) must not hold the whole job: the longest build, NiFi
   # with javac, takes about 75 minutes. It exits with 124, or 137 when the build ignored SIGTERM and was killed
   local rc=0 profiled=""
-  if [ -n "$SAMPLY_MAVEN" ]; then
+  if [ -n "$SAMPLY_MAVEN" ] && [ "$PLATFORM_OS" = windows ]; then
+    printf '%s\n' "$CMD" > "$rd/command.sh"
+    SAMPLY_RATE="${SAMPLY_MAVEN_RATE:-250}" bash "$ROOT/scripts/samply-record.sh" "$SAMPLY_MAVEN" \
+      python3 "$ROOT/scripts/measure.py" "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash "$rd/command.sh" >"$rd/run.log" 2>&1 9>&-
+    rc=$?
+    profiled=1
+  elif [ -n "$SAMPLY_MAVEN" ]; then
     /usr/bin/time -f '%e %U %S %M' -o "$rd/time.samply" timeout -k 60 "${BUILD_TIMEOUT:-5400}" \
       env SAMPLY_RATE="${SAMPLY_MAVEN_RATE:-250}" bash "$ROOT/scripts/samply-record.sh" "$SAMPLY_MAVEN" \
       /usr/bin/time -f '%e %U %S %M' -o "$rd/time" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
@@ -412,6 +422,8 @@ measured_build() {
     profiled=1
     [ -s "$rd/time" ] || mv -f "$rd/time.samply" "$rd/time"
     rm -f "$rd/time.samply"
+  fi
+  if [ -n "$profiled" ]; then
     if [ -e "$SAMPLY_MAVEN.notstarted" ]; then
       echo "== samply could not start the build: built without profile (see $SAMPLY_MAVEN.log)" >>"$LOG"
       profiled=""

@@ -5,6 +5,28 @@ PROFILE="$1"
 shift
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+. "$(dirname "$0")/platform.sh"
+if [ "$PLATFORM_OS" = windows ]; then
+  # samply records the whole system with xperf (ETW) and keeps the process tree of the command. It ends with the command,
+  # and exits 0 whatever its exit code. The command and its output go through files: a native program is in between.
+  # SAMPLY_SYMBOLS: the directory of the .pdb files, which samply looks for in its working directory
+  rm -f "$PROFILE" "${PROFILE%.gz}.syms.json" "$PROFILE.log" "$PROFILE.notstarted" "$PROFILE.stopped"
+  : > "$WORK/output"
+  {
+    printf 'cd %q\n: > %q\n' "$PWD" "$WORK/started"
+    printf '%q ' "$@"
+    printf '> %q 2>&1\necho $? > %q\n' "$WORK/output" "$WORK/status"
+  } > "$WORK/command.sh"
+  (cd "${SAMPLY_SYMBOLS:-.}" && timeout -k 60 "$((${BUILD_TIMEOUT:-5400} + ${SAMPLY_TIMEOUT:-900}))" \
+    "$SAMPLY" record --save-only --no-open --unstable-presymbolicate --rate "${SAMPLY_RATE:-1000}" -o "$(native_path "$PROFILE")" \
+    -- "$(native_path "$(command -v bash)")" "$(native_path "$WORK/command.sh")") > "$PROFILE.log" 2>&1
+  echo "samply-record: samply exited with $?, profile of $(stat -c %s "$PROFILE" 2>/dev/null || echo 0) bytes" >> "$PROFILE.log"
+  cat "$WORK/output"
+  [ ! -s "$WORK/status" ] || exit "$(cat "$WORK/status")"
+  if [ -e "$WORK/started" ]; then : > "$PROFILE.stopped"; exit 3; fi
+  : > "$PROFILE.notstarted"
+  exit 125
+fi
 TAG="samply-record-$$-$RANDOM$RANDOM"
 mkfifo "$WORK/status"
 rm -f "$PROFILE" "${PROFILE%.gz}.syms.json" "$PROFILE.log" "$PROFILE.notstarted" "$PROFILE.stopped"
