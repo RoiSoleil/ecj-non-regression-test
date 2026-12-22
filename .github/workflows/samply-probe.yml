@@ -1,0 +1,43 @@
+name: samply probe (temporary)
+on:
+  push:
+    paths: [.github/workflows/samply-probe.yml]
+jobs:
+  macos:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15] } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-platform
+      - uses: ./.github/actions/setup-jdk
+        with: { version: "25.0.5" }
+      - shell: bash
+        run: |
+          set +e
+          csrutil status; sw_vers
+          case $RUNNER_ARCH in X64) T=x86_64-apple-darwin;; *) T=aarch64-apple-darwin;; esac
+          curl -fsSL https://github.com/mstange/samply/releases/download/samply-v0.13.1/samply-$T.tar.xz | tar -xJf - --strip-components=1
+          codesign -dv --entitlements - "$JAVA_HOME/bin/java" 2>&1 | head -40
+          cat > B.java <<'J'
+          public class B { public static void main(String[] a) throws Exception {
+            System.out.println("DYLD in java: " + System.getenv("DYLD_INSERT_LIBRARIES"));
+            var p = new ProcessBuilder(System.getenv("REAL") + "/bin/java", "-version").redirectErrorStream(true).start();
+            p.getInputStream().readAllBytes(); System.out.println("child java exit " + p.waitFor());
+            long t = System.currentTimeMillis(), s = 0; while (System.currentTimeMillis() - t < 4000) s += Long.toString(s).hashCode(); System.out.println(s); } }
+          J
+          export REAL="$JAVA_HOME"
+          mkdir -p J/bin; for e in "$JAVA_HOME"/*; do [ "$(basename "$e")" = bin ] || ln -s "$e" J/; done
+          for e in "$JAVA_HOME"/bin/*; do ln -s "$e" J/bin/; done
+          rm J/bin/java; cp "$JAVA_HOME/bin/java" J/bin/java; codesign -f -s - J/bin/java; echo "codesign $?"
+          echo '#include <stdlib.h>
+          __attribute__((constructor)) static void f(void) { unsetenv("DYLD_INSERT_LIBRARIES"); }' > u.c
+          clang -dynamiclib -arch arm64 -arch x86_64 -o u.dylib u.c; echo "clang $?"
+          for v in real copy copy-unset; do
+            echo "== $v"
+            case $v in real) J="$JAVA_HOME/bin/java" X=;; copy) J=$PWD/J/bin/java X=;; *) J=$PWD/J/bin/java X=:$PWD/u.dylib;; esac
+            ./samply record --save-only --no-open --unstable-presymbolicate --rate 250 -o $v.json.gz -- "$HOME/harness-bin/bash" -c 'export DYLD_INSERT_LIBRARIES="$DYLD_INSERT_LIBRARIES$2"; "$1" B.java; echo "java exit $?"' _ "$J" "$X"
+            python3 -c "import gzip,json,sys;p=json.load(gzip.open(sys.argv[1]));print([(t['processName'],t['name'],t['samples']['length'],sum(x or 0 for x in t['samples'].get('threadCPUDelta',[]))) for t in p['threads'] if t['samples']['length']>100][:6])" $v.json.gz
+          done
+          ls -t ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports | head
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips | head -1); do grep -A12 '"exception"\|termination' $f | head -30; done
