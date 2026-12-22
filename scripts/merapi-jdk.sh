@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. "$(dirname "$0")/platform.sh"
 MERAPI="$(realpath "$1")"
 JDK="$(realpath "$2")"
 OUT="$(realpath -m "$3")"
@@ -7,12 +8,23 @@ OUT="$(realpath -m "$3")"
 [ -x "$JDK/bin/java" ] || { echo "no JDK at $2" >&2; exit 1; }
 rm -rf "$OUT"
 mkdir -p "$OUT/bin"
+# Windows: symbolic links of the system, not the copies that ln -s makes there by default (an administrator, as on the
+# runners, or the developer mode of Windows)
+[ "$PLATFORM_OS" != windows ] || export MSYS=winsymlinks:nativestrict
 for entry in "$JDK"/*; do
   [ "$(basename "$entry")" = bin ] || ln -s "$entry" "$OUT/$(basename "$entry")"
 done
 for tool in "$JDK"/bin/*; do
-  [ "$(basename "$tool")" = javac ] || ln -s "$tool" "$OUT/bin/$(basename "$tool")"
+  [ "$(basename "$tool")" = "javac$EXE" ] || ln -s "$tool" "$OUT/bin/$(basename "$tool")"
 done
+if [ "$PLATFORM_OS" = windows ]; then
+  # a shell script cannot be the javac of a JDK there: scripts/merapi-javac.rs, which build-merapi.sh put beside Merapi
+  mkdir -p "$OUT/merapi"
+  cp "$MERAPI" "$OUT/merapi/javac.exe"
+  cp "$(dirname "$MERAPI")/merapi-javac.exe" "$OUT/bin/javac.exe"
+  native_path "$OUT/bin/javac.exe"
+  exit 0
+fi
 {
   echo '#!/usr/bin/env bash'
   echo '[ -z "${MERAPI_INVOCATIONS:-}" ] || printf '"'"'%s\n'"'"' "$*" >> "$MERAPI_INVOCATIONS"'

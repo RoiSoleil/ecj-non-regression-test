@@ -1,0 +1,34 @@
+name: Set up the platform
+description: >
+  Gives the macOS and Windows runners what the scripts expect of a Linux one; does nothing on Linux. macOS: a recent bash
+  and the GNU tools, instead of bash 3.2 and the BSD ones. Windows (Git Bash): a jq that ends its lines with LF, and
+  python3, reading and writing UTF-8. The other GNU tools come with Git Bash.
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'macOS'
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: |
+        TOOLS="bash coreutils findutils gnu-sed grep gawk"
+        for attempt in 1 2 3; do
+          brew install --quiet $TOOLS && break
+          [ "$attempt" = 3 ] && { echo "::error::cannot install the GNU tools"; exit 1; }
+          sleep $((attempt * 30))
+        done
+        for tool in $TOOLS; do
+          D="$(brew --prefix "$tool")"
+          if [ -d "$D/libexec/gnubin" ]; then echo "$D/libexec/gnubin"; else echo "$D/bin"; fi >> "$GITHUB_PATH"
+        done
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        D="$HOME/harness-bin"
+        mkdir -p "$D"
+        printf '#!/usr/bin/env bash\nexec "%s" -b "$@"\n' "$(command -v jq)" > "$D/jq"
+        printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$(command -v python)" > "$D/python3"
+        chmod +x "$D/jq" "$D/python3"
+        cygpath -w "$D" >> "$GITHUB_PATH"
+        echo "PYTHONUTF8=1" >> "$GITHUB_ENV"

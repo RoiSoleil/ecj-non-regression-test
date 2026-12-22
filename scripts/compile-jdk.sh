@@ -11,7 +11,7 @@ else
   echo "no JDK sources: set JDK_SRC_DIR or use a JDK that ships lib/src.zip" >&2
   exit 1
 fi
-RELEASE="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/.*java.specification.version = //p')"
+RELEASE="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/.*java.specification.version = //p' | tr -d '\r')"
 status=0
 for m in $MODULES; do
   find "src/$m" -name '*.java' ! -name module-info.java ! -path '*/snippet-files/*' > "files-$m.txt"

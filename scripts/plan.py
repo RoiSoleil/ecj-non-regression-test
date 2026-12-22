@@ -11,8 +11,14 @@ The groups are the same for the three labels, so that javac and the head ECJ bui
 conditions (the first project of a group downloads what the next ones find in ~/.m2).
 The baseline builds only give the reference compile errors, never a performance measure: they run two at a time.
 
-usage: plan.py --jdk DEFAULT_JDK [--projects a,b] [--labels baseline,head,javac]
+usage: plan.py --jdk DEFAULT_JDK [--platform linux-x64] [--projects a,b] [--labels baseline,head,javac]
                [--durations summary.json] [--alone --id-prefix c] > shards.json
+       plan.py --default-jdk [--platform linux-x64]   prints the default JDK of the platform
+       plan.py --exact-jdk 25 [--platform linux-x64]   prints the exact version of that JDK, or of the default one
+  --platform is the system and the architecture of the build jobs: linux, windows or macos, x64 or arm64. Adoptium does
+  not publish every JDK for every platform (jdk-downloads.json): a platform without the exact version of jdks.json gets
+  the newest other update of the same feature release that jdk-downloads.json has for it, and the projects that ask for
+  a JDK that the platform does not have at all are left out.
   --alone gives every project a job of its own (the confirmation builds of scripts/compare.py --suspects).
   --ignore-unknown leaves out the selected projects that projects.json does not have (a suspect of a run that a later
   commit renamed or removed), instead of failing.
@@ -34,10 +40,29 @@ GROUP_SECONDS = 900       # the build time a group of short projects aims at
 GROUP_MAX = 8             # and its number of projects
 OVERHEAD_SECONDS = 15     # per job
 BASELINE_PARALLEL = 2
+SMALL_PLATFORMS = ('macos-arm64',)   # 7 GB of memory: no room for two builds with a heap of 4 GB
+DEFAULT_PLATFORM = 'linux-x64'
+DEFAULT_JDK = '27'
 SHARD = 256
 JDKS = json.loads((ROOT / 'jdks.json').read_text())
 # the archive of each exact version (the setup-jdk action of the workflows)
 JDK_DOWNLOADS = json.loads((ROOT / 'jdk-downloads.json').read_text())
+
+
+def exact_jdk(feature, platform):
+    """The exact version of a feature release for a platform, None when there is none (see --platform above)."""
+    pinned = JDKS.get(feature)
+    if pinned is None or platform in JDK_DOWNLOADS.get(pinned, {}):
+        return pinned
+    others = [version for version, archives in JDK_DOWNLOADS.items()
+              if version.split('.')[0] == feature and platform in archives]
+    return max(others, key=lambda version: [int(n) for n in version.split('.')], default=None)
+
+
+def default_jdk(platform):
+    """DEFAULT_JDK, or the newest older feature release that the platform has."""
+    features = [f for f in JDKS if int(f) <= int(DEFAULT_JDK) and exact_jdk(f, platform)]
+    return max(features, key=int, default=None)
 
 
 def durations(path):
@@ -59,7 +84,10 @@ def durations(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--jdk', required=True)
+    parser.add_argument('--jdk', default='')
+    parser.add_argument('--default-jdk', action='store_true')
+    parser.add_argument('--exact-jdk', default='')
+    parser.add_argument('--platform', default=DEFAULT_PLATFORM)
     parser.add_argument('--projects', default='')
     parser.add_argument('--labels', default=','.join(LABELS))
     parser.add_argument('--durations', default='')
@@ -67,6 +95,17 @@ def main():
     parser.add_argument('--ignore-unknown', action='store_true')
     parser.add_argument('--id-prefix', default='g')
     options = parser.parse_args()
+    platform = options.platform
+    fallback = default_jdk(platform)
+    if not fallback:
+        sys.exit(f'no JDK for {platform} in jdk-downloads.json')
+    if options.default_jdk:
+        print(fallback)
+        return
+    if options.exact_jdk:
+        print(exact_jdk(options.exact_jdk, platform) or exact_jdk(fallback, platform))
+        return
+    options.jdk = options.jdk or fallback
 
     projects = json.loads((ROOT / 'projects.json').read_text())
     selection = [name for name in options.projects.replace(' ', '').split(',') if name]
@@ -83,9 +122,14 @@ def main():
     missing = sorted({project.get('jdk') or options.jdk for project in projects} - set(JDKS))
     if missing:
         sys.exit(f'no exact version in jdks.json for JDK {", ".join(missing)}')
-    missing = sorted(set(JDKS.values()) - set(JDK_DOWNLOADS))
-    if missing:
-        sys.exit(f'no download in jdk-downloads.json for JDK {", ".join(missing)}')
+    if not exact_jdk(options.jdk, platform):
+        sys.exit(f'no JDK {options.jdk} for {platform} in jdk-downloads.json')
+    left_out = [project['name'] for project in projects if not exact_jdk(project.get('jdk') or options.jdk, platform)]
+    if left_out:
+        print(f'left out, no JDK for {platform}: ' + ', '.join(left_out), file=sys.stderr)
+        projects = [project for project in projects if project['name'] not in left_out]
+        if not projects:
+            sys.exit(f'no project left to build on {platform}')
     labels = [label for label in options.labels.replace(' ', '').split(',') if label]
     known = durations(options.durations)
 
@@ -120,14 +164,18 @@ def main():
     jobs = []
     for index, group in enumerate(groups):
         for label in labels:
-            parallel = BASELINE_PARALLEL if label == 'baseline' and len(group['projects']) > 1 else 1
+            parallel = BASELINE_PARALLEL if (label == 'baseline' and len(group['projects']) > 1
+                                             and platform not in SMALL_PLATFORMS) else 1
             total = sum(seconds(name, label) for name in group['projects']) / parallel + OVERHEAD_SECONDS
             cache_key = ''
             if group['cache']:
                 # one cache per project and pinned commit, shared by its three labels
                 cache_key = f"m2-{group['projects'][0]}-{group['ref']}"
+                # the dependencies hold native libraries: one cache per platform
+                if platform != DEFAULT_PLATFORM:
+                    cache_key += f'-{platform}'
             jobs.append({'id': f'{options.id_prefix}{index:03d}', 'label': label, 'projects': group['projects'],
-                         'jdk': JDKS[group['jdk']],
+                         'jdk': exact_jdk(group['jdk'], platform),
                          'parallel': parallel, 'cache_key': cache_key, 'minutes': round(total / 60, 1)})
     jobs.sort(key=lambda job: -job['minutes'])
     # The shards are matrices of their own, queued at the same time: each one gets every n-th job, so that each one
@@ -136,7 +184,7 @@ def main():
     count = max(1, -(-len(jobs) // SHARD))
     shards = [jobs[index::count] for index in range(count)]
     total = sum(job['minutes'] for job in jobs)
-    print(f'{len(projects)} projects, {len(groups)} groups, {len(jobs)} jobs, about {total / 60:.1f} runner hours, '
+    print(f'{platform}, JDK {exact_jdk(options.jdk, platform)} by default: {len(projects)} projects, {len(groups)} groups, {len(jobs)} jobs, about {total / 60:.1f} runner hours, '
           f'about {total / 60 / 20:.1f} h on 20 runners', file=sys.stderr)
     print(json.dumps(shards))
 

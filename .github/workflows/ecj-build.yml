@@ -46,11 +46,17 @@ on:
         type: string
         required: false
         default: result
+      runner:
+        description: "Runner of the build jobs: its system and architecture are the platform of the builds"
+        type: string
+        required: false
+        default: ubuntu-24.04
 
 jobs:
   build:
-    # a fixed image: a new one (other tools, other kernel) must not change the results without a commit
-    runs-on: ubuntu-24.04
+    # a fixed image (the setup job of ecj-matrix.yml gives it): a new one (other tools, other kernel) must not change
+    # the results without a commit
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 350
     strategy:
       fail-fast: false
@@ -58,8 +64,19 @@ jobs:
         include: ${{ fromJSON(inputs.jobs) }}
     # dashboard-data.py reads the projects of a job from its name
     name: "build (${{ matrix.id }} ${{ matrix.label }}: ${{ join(matrix.projects, ', ') }})"
+    defaults:
+      run:
+        shell: bash   # Git Bash on Windows
     steps:
+      # the scripts and the sources of the projects as they are in git, and the long paths of the large projects
+      - name: Git on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-platform
       # not setup-java with "distribution: temurin": api.adoptium.net blocks some runners (see the action)
       - uses: ./.github/actions/setup-jdk
         with: { version: "${{ matrix.jdk }}" }
@@ -68,7 +85,15 @@ jobs:
       # one: a build that keeps the disk busy must not stop it), and
       # the space is there long before a large build needs it.
       - name: Free disk space (in the background)
+        if: runner.os == 'Linux'
         run: sudo nohup ionice -c 2 -n 7 nice -n 10 rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
+      # Windows cannot read the caches that a Linux job saved: the build-ecj job also puts them in an artifact
+      - uses: actions/download-artifact@v8.0.2
+        if: runner.os != 'Linux'
+        with: { name: harness-cache }
+      - name: Restore the caches of the build-ecj job
+        if: runner.os != 'Linux'
+        run: mkdir -p "$HOME/.cache" && tar xf harness-cache.tar -C "$HOME/.cache" && rm harness-cache.tar
       - uses: ./.github/actions/setup-maven
       # Only the projects that ask for it (cache_m2 in projects.json, those whose dependencies are long to download;
       # plan.py gives them a job of their own): the caches of a repository are limited to 10 GB, far less than the
@@ -112,21 +137,24 @@ jobs:
         env:
           MERAPI_MODE_INPUT: ${{ inputs.merapi_mode }}
         run: |
-          if [ -f merapi ]; then chmod +x merapi; else echo "::warning::no Merapi binary: the builds are reported as merapi missing"; fi
-          echo "MERAPI=$PWD/merapi" >> "$GITHUB_ENV"
+          . scripts/platform.sh
+          if [ -f "merapi$EXE" ]; then chmod +x "merapi$EXE"; else echo "::warning::no Merapi binary: the builds are reported as merapi missing"; fi
+          echo "MERAPI=$PWD/merapi$EXE" >> "$GITHUB_ENV"
           echo "MERAPI_MODE=${MERAPI_MODE_INPUT:-in-process}" >> "$GITHUB_ENV"
           echo "MERAPI_MAVEN_JAR=$PWD/merapi-maven.jar" >> "$GITHUB_ENV"
           if [ "$MERAPI_MODE_INPUT" != fork ] && [ ! -f merapi-maven.jar ]; then echo "::warning::no merapi-maven jar: the Maven builds are reported as merapi missing"; fi
+      # Linux only: scripts/samply-record.sh needs /proc, and samply other rights on macOS and Windows
       - name: Install samply
-        if: matrix.label == 'merapi' && inputs.samply != 'false'
+        if: matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Linux'
         continue-on-error: true
         env:
           SAMPLY_VERSION: 0.13.1
-          SAMPLY_SHA256: 61875daad67888798690dea3cb2748279df6ac299c5c6a857d67eed7642473d9
+          SAMPLY_MACHINE: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}
+          SAMPLY_SHA256: ${{ runner.arch == 'ARM64' && 'aa465162b62830168775b7ff4804bc35049436dcbc29bb3d1ea9f580380ea06a' || '61875daad67888798690dea3cb2748279df6ac299c5c6a857d67eed7642473d9' }}
         run: |
           D="$RUNNER_TEMP/samply"
           mkdir -p "$D"
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$D/samply.tar.xz" "https://github.com/mstange/samply/releases/download/samply-v$SAMPLY_VERSION/samply-x86_64-unknown-linux-gnu.tar.xz"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$D/samply.tar.xz" "https://github.com/mstange/samply/releases/download/samply-v$SAMPLY_VERSION/samply-$SAMPLY_MACHINE-unknown-linux-gnu.tar.xz"
           echo "$SAMPLY_SHA256  $D/samply.tar.xz" | sha256sum -c -
           tar -xJf "$D/samply.tar.xz" -C "$D" --strip-components=1
           sudo sysctl -w kernel.perf_event_paranoid=-1
@@ -211,7 +239,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Hottest functions of Merapi
-        if: always() && matrix.label == 'merapi' && inputs.samply != 'false'
+        if: always() && matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Linux'
         run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] || echo --lib merapi) >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         if: always() && matrix.label == 'merapi'

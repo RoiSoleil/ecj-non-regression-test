@@ -1,27 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Native binaries of the platform it runs on; on Windows <output> gets the .exe extension, and its directory also the
+# merapi-javac.exe that merapi-jdk.sh needs.
+. "$(dirname "$0")/platform.sh"
 SRC="$(realpath "$1")"
 if [ -n "${2:-}" ]; then
-  OUT="$(realpath -m "$2")"
+  OUT="$(realpath -m "$2")$EXE"
   cargo build --release --locked --quiet --manifest-path "$SRC/Cargo.toml" --bin merapi
   mkdir -p "$(dirname "$OUT")"
-  cp "$SRC/target/release/merapi" "$OUT.$$"
+  cp "$SRC/target/release/merapi$EXE" "$OUT.$$"
   mv -f "$OUT.$$" "$OUT"
+  if [ "$PLATFORM_OS" = windows ]; then
+    rustc --edition 2024 -O -o "$(native_path "$(dirname "$OUT")")/merapi-javac.exe" "$(native_path "$(dirname "$(realpath "$0")")")/merapi-javac.rs"
+  fi
   echo "built $OUT ($("$OUT" --version | head -1)) from $(git -C "$SRC" rev-parse --short HEAD)"
 fi
 if [ -n "${3:-}" ]; then
   JAR="$(realpath -m "$3")"
   cargo build --profile release-jni --locked --quiet --manifest-path "$SRC/Cargo.toml" -p merapi-jni --lib
   NATIVES="$(mktemp -d)"
-  mkdir -p "$NATIVES/linux-$(uname -m)"
-  cp "$SRC/target/release-jni/libmerapi_jni.so" "$NATIVES/linux-$(uname -m)/"
+  # the names of MerapiNative.platform()
+  case "$PLATFORM_ARCH" in arm64) MACHINE=aarch64 ;; *) MACHINE=x86_64 ;; esac
+  case "$PLATFORM_OS" in windows) LIBRARY=merapi_jni.dll ;; macos) LIBRARY=libmerapi_jni.dylib ;; *) LIBRARY=libmerapi_jni.so ;; esac
+  mkdir -p "$NATIVES/$PLATFORM_OS-$MACHINE"
+  cp "$SRC/target/release-jni/$LIBRARY" "$NATIVES/$PLATFORM_OS-$MACHINE/"
   rm -rf "$SRC/java/merapi-maven/target"
-  mvn -B -q -f "$SRC/java/merapi-maven/pom.xml" package -Dmerapi.natives="$NATIVES"
+  mvn -B -q -f "$SRC/java/merapi-maven/pom.xml" package -Dmerapi.natives="$(native_path "$NATIVES")"
   rm -rf "$NATIVES"
   BUILT="$(find "$SRC/java/merapi-maven/target" -maxdepth 1 -name 'merapi-maven-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' | head -1)"
   [ -n "$BUILT" ] || { echo "no merapi-maven jar built" >&2; exit 1; }
   mkdir -p "$(dirname "$JAR")"
   cp "$BUILT" "$JAR.$$"
   mv -f "$JAR.$$" "$JAR"
-  echo "built $JAR ($(unzip -l "$JAR" | grep -c 'libmerapi_jni') native libraries) from $(git -C "$SRC" rev-parse --short HEAD)"
+  echo "built $JAR ($(unzip -l "$JAR" | grep -c 'merapi_jni\.') native libraries) from $(git -C "$SRC" rev-parse --short HEAD)"
 fi

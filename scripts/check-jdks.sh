@@ -11,6 +11,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 report=""
+# the platforms of jdk-downloads.json, with the names of the Adoptium archives
+PLATFORMS="linux-x64:x64_linux:tar.gz linux-arm64:aarch64_linux:tar.gz windows-x64:x64_windows:zip windows-arm64:aarch64_windows:zip macos-x64:x64_mac:tar.gz macos-arm64:aarch64_mac:tar.gz"
 add() { report+="$1"$'\n'; }
 
 # the tag of the latest release of temurin<N>-binaries that is not a pre-release, empty when there is none (404)
@@ -34,17 +36,20 @@ newest=0
 for feature in $(jq -r 'keys[]' jdks.json); do
   (( feature > newest )) && newest=$feature
   version=$(jq -r --arg f "$feature" '.[$f]' jdks.json)
-  url=$(jq -r --arg v "$version" '.[$v].url // empty' jdk-downloads.json)
+  url=$(jq -r --arg v "$version" '.[$v]["linux-x64"].url // empty' jdk-downloads.json)
   if [ -z "$url" ]; then
     add "- JDK $feature: no archive of $version in \`jdk-downloads.json\`."
     continue
   fi
-  sha256=$(jq -r --arg v "$version" '.[$v].sha256' jdk-downloads.json)
-  if ! actual=$(curl -fsSL --retry 3 --retry-all-errors "$url" | sha256sum | cut -d' ' -f1); then
-    add "- JDK $feature: the archive of $version cannot be downloaded any more: $url"
-  elif [ "$actual" != "$sha256" ]; then
-    add "- JDK $feature: the archive of $version has another checksum ($actual) than \`jdk-downloads.json\`: $url"
-  fi
+  # every archive of this feature release: a platform may have an older update than the others (see scripts/plan.py)
+  while read -r platform archive_version archive sha256; do
+    if ! actual=$(curl -fsSL --retry 3 --retry-all-errors "$archive" | sha256sum | cut -d' ' -f1); then
+      add "- JDK $feature: the $platform archive of $archive_version cannot be downloaded any more: $archive"
+    elif [ "$actual" != "$sha256" ]; then
+      add "- JDK $feature: the $platform archive of $archive_version has another checksum ($actual) than \`jdk-downloads.json\`: $archive"
+    fi
+  done < <(jq -r --arg f "$feature" 'to_entries[] | select(.key | split(".")[0] == $f) | .key as $v
+    | .value | to_entries[] | [.key, $v, .value.url, .value.sha256] | @tsv' jdk-downloads.json)
   # the tag of the pinned archive, for example jdk-27.0.1.0.2+1 (the + is %2B in the URL)
   pinned=$(sed -E 's#.*/releases/download/([^/]+)/.*#\1#; s#%2B#+#' <<< "$url")
   latest=$(latest_tag "$feature")
@@ -56,20 +61,29 @@ for feature in $(jq -r 'keys[]' jdks.json); do
   elif [ "$(printf '%s\n%s\n' "$lv" "$pv" | sort -V | tail -1)" != "$lv" ]; then
     continue
   fi
-  asset=$(gh api "repos/adoptium/temurin$feature-binaries/releases/tags/$latest" \
-    -q '.assets[].name | select(test("^OpenJDK.*-jdk_x64_linux_hotspot_.*\\.tar\\.gz$"))')
-  if [ -z "$asset" ]; then
+  assets=$(gh api "repos/adoptium/temurin$feature-binaries/releases/tags/$latest" -q '.assets[].name')
+  base="https://github.com/adoptium/temurin$feature-binaries/releases/download/${latest/+/%2B}"
+  entries=""; missing=""; linux=""
+  for p in $PLATFORMS; do
+    IFS=: read -r platform name extension <<< "$p"
+    asset=$(grep -E "^OpenJDK.*-jdk_${name}_hotspot_.*\.${extension/./\\.}$" <<< "$assets" | head -1 || true)
+    if [ -z "$asset" ]; then missing+=" $platform"; continue; fi
+    [ "$platform" != linux-x64 ] || linux=1
+    sha256=$(curl -fsSL --retry 3 --retry-all-errors "$base/$asset.sha256.txt" | cut -d' ' -f1)
+    entries+="${entries:+,}"$'\n'"    \"$platform\": { \"url\": \"$base/$asset\", \"sha256\": \"$sha256\" }"
+  done
+  if [ -z "$linux" ]; then
     add "- JDK $feature: $latest is out ($pinned is pinned), but without its Linux x64 archive yet."
     continue
   fi
-  new_url="https://github.com/adoptium/temurin$feature-binaries/releases/download/${latest/+/%2B}/$asset"
-  new_sha256=$(curl -fsSL --retry 3 --retry-all-errors "$new_url.sha256.txt" | cut -d' ' -f1)
   # setup-java takes at most 3 numbers: a respin keeps the version of its update (27.0.1 for 27.0.1.0.2)
   new_version=$(cut -d. -f1-3 <<< "$lv")
   add "- JDK $feature: $latest is out, $pinned is pinned. In \`jdks.json\`: \`\"$feature\": \"$new_version\"\`; in \`jdk-downloads.json\`:"
   add '  ```json'
-  add "  \"$new_version\": { \"url\": \"$new_url\", \"sha256\": \"$new_sha256\" }"
+  add "  \"$new_version\": {$entries"
+  add "  }"
   add '  ```'
+  [ -z "$missing" ] || add "  No archive for:$missing (keep an older update for these platforms, in an entry of its own)."
 done
 
 next=$((newest + 1))

@@ -3,6 +3,18 @@ name: ECJ Non-regression Builds
 on:
   workflow_dispatch:
     inputs:
+      os:
+        description: "System of the builds"
+        required: false
+        type: choice
+        options: [linux, windows, macos]
+        default: linux
+      arch:
+        description: "Architecture of the builds (JDK by default: 27; 25 for macos x64, 21 for windows arm64, the newest that Adoptium publishes for them)"
+        required: false
+        type: choice
+        options: [x64, arm64]
+        default: x64
       ecj_ref:
         description: "eclipse.jdt.core commit, branch or tag to test (default: master)"
         required: false
@@ -27,7 +39,7 @@ on:
         required: false
         default: "true"
       jdk:
-        description: "JDK feature release of the builds, unless a project gives its own one; jdks.json gives its exact update (default: 27)"
+        description: "JDK feature release of the builds, unless a project gives its own one; jdks.json gives its exact update (default: 27, or the newest one of the platform)"
         required: false
       labels:
         description: "Comma separated labels to build: baseline, head, javac, merapi (default: the first three; javac alone tries new projects)"
@@ -57,10 +69,30 @@ jobs:
       shards: ${{ steps.projects.outputs.shards }}
       shard_indexes: ${{ steps.projects.outputs.shard_indexes }}
       baseline: ${{ steps.baseline.outputs.version }}
+      platform: ${{ steps.platform.outputs.platform }}
+      runner: ${{ steps.platform.outputs.runner }}
       jdk: ${{ steps.projects.outputs.jdk }}
       projects: ${{ steps.failed.outputs.projects }}
     steps:
       - uses: actions/checkout@v7
+      # The platform of the build jobs; the other jobs (the build of ECJ, a jar for every platform, and the comparisons)
+      # always run on Linux x64. Fixed images, no -latest: see ecj-build.yml
+      - id: platform
+        env:
+          PLATFORM: ${{ github.event.inputs.os || 'linux' }}-${{ github.event.inputs.arch || 'x64' }}
+        run: |
+          case "$PLATFORM" in
+            linux-x64) RUNNER=ubuntu-24.04 ;;
+            linux-arm64) RUNNER=ubuntu-24.04-arm ;;
+            windows-x64) RUNNER=windows-2025 ;;
+            windows-arm64) RUNNER=windows-11-arm ;;
+            macos-x64) RUNNER=macos-15-intel ;;
+            macos-arm64) RUNNER=macos-15 ;;
+            *) echo "unknown platform: $PLATFORM"; exit 1 ;;
+          esac
+          echo "Platform of the builds: $PLATFORM ($RUNNER)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "platform=$PLATFORM" >> "$GITHUB_OUTPUT"
+          echo "runner=$RUNNER" >> "$GITHUB_OUTPUT"
       - id: baseline
         env:
           INPUT_BASELINE: ${{ github.event.inputs.baseline }}
@@ -122,12 +154,14 @@ jobs:
         env:
           INPUT_PROJECTS: ${{ steps.failed.outputs.projects }}
           IGNORE_UNKNOWN: ${{ github.event.inputs.failed_from && '--ignore-unknown' || '' }}
-          INPUT_JDK: ${{ github.event.inputs.jdk || '27' }}
+          INPUT_JDK: ${{ github.event.inputs.jdk }}
+          PLATFORM: ${{ steps.platform.outputs.platform }}
           INPUT_LABELS: ${{ github.event.inputs.labels || 'baseline,head,javac' }}
           # the test runs of a calibration take up to 30 minutes each: one job per project
           ALONE: ${{ github.event.inputs.tests == 'all' && '--alone' || '' }}
         run: |
-          SHARDS="$(python3 scripts/plan.py --jdk "$INPUT_JDK" --projects "$INPUT_PROJECTS" $IGNORE_UNKNOWN $ALONE --labels "$INPUT_LABELS" --durations durations.json 2> plan.txt)" || { cat plan.txt; exit 1; }
+          [ -n "$INPUT_JDK" ] || INPUT_JDK="$(python3 scripts/plan.py --platform "$PLATFORM" --default-jdk)"
+          SHARDS="$(python3 scripts/plan.py --platform "$PLATFORM" --jdk "$INPUT_JDK" --projects "$INPUT_PROJECTS" $IGNORE_UNKNOWN $ALONE --labels "$INPUT_LABELS" --durations durations.json 2> plan.txt)" || { cat plan.txt; exit 1; }
           cat plan.txt | tee -a "$GITHUB_STEP_SUMMARY"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "jdk=$INPUT_JDK" >> "$GITHUB_OUTPUT"   # the same default JDK for the second builds of the suspects
@@ -222,9 +256,50 @@ jobs:
             echo "base_sha=$(git -C ecj rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             bash scripts/build-ecj.sh ecj ecj-BASE.jar
           fi
+      # the caches above, for the macOS and Windows jobs (ecj-build.yml)
+      - name: Pack the caches
+        if: github.event.inputs.os && github.event.inputs.os != 'linux'
+        run: |
+          mkdir -p "$HOME/.cache/m2-seed"
+          tar cf harness-cache.tar -C "$HOME/.cache" $(cd "$HOME/.cache" && ls -d maven-dist ecj-baseline lombok-agent m2-seed 2>/dev/null)
+      - uses: actions/upload-artifact@v7
+        if: github.event.inputs.os && github.event.inputs.os != 'linux'
+        with: { name: harness-cache, path: harness-cache.tar }
+      - uses: actions/upload-artifact@v7
+        with: { name: ecj-HEAD.jar, path: ecj-HEAD.jar }
+      - uses: actions/upload-artifact@v7
+        if: github.event.inputs.baseline_ref != ''
+        with: { name: ecj-BASE.jar, path: ecj-BASE.jar }
+
+  # Merapi is native code (the compiler, and the JNI library of merapi-maven): built on the platform of the builds. Without
+  # it, the builds are reported as merapi missing.
+  build-merapi:
+    needs: [setup, build-ecj]   # build-ecj puts Maven in the cache
+    if: contains(github.event.inputs.labels, 'merapi')
+    runs-on: ${{ needs.setup.outputs.runner }}
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the scripts and the sources of the projects as they are in git, and the long paths of the large projects
+      - name: Git on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-platform
+      - id: jdk
+        env:
+          PLATFORM: ${{ needs.setup.outputs.platform }}
+        run: echo "version=$(python3 scripts/plan.py --platform "$PLATFORM" --exact-jdk 25 | tr -d '\r')" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-jdk
+        with: { version: "${{ steps.jdk.outputs.version }}" }
+      - uses: ./.github/actions/setup-maven
       - id: merapi
         name: Build Merapi
-        if: contains(github.event.inputs.labels, 'merapi')
         continue-on-error: true
         env:
           MERAPI_REF: ${{ github.event.inputs.merapi_ref || 'main' }}
@@ -256,17 +331,16 @@ jobs:
           name: merapi
           path: |
             merapi
+            merapi.exe
+            merapi-javac.exe
             merapi-maven.jar
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v7
-        with: { name: ecj-HEAD.jar, path: ecj-HEAD.jar }
-      - uses: actions/upload-artifact@v7
-        if: github.event.inputs.baseline_ref != ''
-        with: { name: ecj-BASE.jar, path: ecj-BASE.jar }
 
   # the jobs planned by scripts/plan.py: a group of projects and a label each, the longest jobs in the first shard
   build:
-    needs: [setup, build-ecj]
+    needs: [setup, build-ecj, build-merapi]
+    # build-merapi is skipped without the merapi label
+    if: ${{ !cancelled() && needs.setup.result == 'success' && needs.build-ecj.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -281,6 +355,7 @@ jobs:
       jfr: ${{ github.event.inputs.jfr }}
       samply: ${{ github.event.inputs.samply }}
       merapi_mode: ${{ github.event.inputs.merapi_mode }}
+      runner: ${{ needs.setup.outputs.runner }}
       tests: ${{ github.event.inputs.tests }}
 
   # The projects that look like regressions are built a second time, alone in their job, with both compilers: a failure
@@ -312,6 +387,7 @@ jobs:
         shell: bash   # with pipefail: a failure of plan.py must not give an empty list of jobs
         env:
           INPUT_JDK: ${{ needs.setup.outputs.jdk }}
+          PLATFORM: ${{ needs.setup.outputs.platform }}
           INPUT_BYTECODE: ${{ github.event.inputs.bytecode }}
           INPUT_BASELINE_REF: ${{ github.event.inputs.baseline_ref }}
         run: |
@@ -333,7 +409,7 @@ jobs:
             sort -u suspects.txt bytecode-suspects.txt -o suspects.txt
           fi
           if [ ! -s suspects.txt ]; then echo "jobs=[]" >> "$GITHUB_OUTPUT"; exit 0; fi
-          JOBS="$(python3 scripts/plan.py --jdk "$INPUT_JDK" --projects "$(paste -sd, suspects.txt)" --labels baseline,head \
+          JOBS="$(python3 scripts/plan.py --platform "$PLATFORM" --jdk "$INPUT_JDK" --projects "$(paste -sd, suspects.txt)" --labels baseline,head \
             --alone --ignore-unknown --id-prefix c --durations /dev/null | jq -c '.[0] // []')"
           # the class files that the second builds keep for the javap diff, in the matrix of the confirm jobs (an
           # artifact would cost them REST requests, which download-results.sh needs)
@@ -363,6 +439,7 @@ jobs:
       samply: "false"
       tests: ${{ github.event.inputs.tests }}
       prefix: confirm
+      runner: ${{ needs.setup.outputs.runner }}
 
   compare:
     needs: [setup, build-ecj, build, suspects, confirm]
@@ -490,7 +567,8 @@ jobs:
         # nor a run of some labels only (the trial of new projects with javac): it is no comparison of ECJ, except a
         # calibration of the test commands (tests=all, a partial run)
         # nor a run against a baseline built from a ref: the dashboard compares with releases
-        if: always() && needs.build-ecj.result == 'success' && github.ref == 'refs/heads/main' && (!github.event.inputs.labels || github.event.inputs.tests == 'all' || contains(github.event.inputs.labels, 'merapi')) && !github.event.inputs.baseline_ref
+        # nor a run on another platform than Linux x64: its trends and the durations that plan.py reads are those of one
+        if: always() && needs.setup.outputs.platform == 'linux-x64' && needs.build-ecj.result == 'success' && github.ref == 'refs/heads/main' && (!github.event.inputs.labels || github.event.inputs.tests == 'all' || contains(github.event.inputs.labels, 'merapi')) && !github.event.inputs.baseline_ref
         env:
           GH_TOKEN: ${{ github.token }}
           ECJ_SHA: ${{ needs.build-ecj.outputs.sha }}

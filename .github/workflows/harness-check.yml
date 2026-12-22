@@ -57,7 +57,10 @@ jobs:
           assert used <= set(jdks), f"no exact version in jdks.json for {sorted(used - set(jdks))}"
           assert set(jdks.values()) <= set(downloads), f"no download in jdk-downloads.json for {sorted(set(jdks.values()) - set(downloads))}"
           for version, download in downloads.items():
-              assert download.get('url') and download.get('sha256'), f'{version}: no url or sha256'
+              for platform, archive in download.items():
+                  assert archive.get('url') and archive.get('sha256'), f'{version} {platform}: no url or sha256'
+          for version in jdks.values():
+              assert 'linux-x64' in downloads[version], f'{version}: no archive for linux-x64'
           print(f"{len(projects)} projects, {len(jdks)} exact JDKs")
           PY
       - name: YAML syntax
@@ -73,4 +76,7 @@ jobs:
           print('workflows and actions read')
           PY
       - name: Plan a small run
-        run: python3 scripts/plan.py --jdk 27 --projects JquickCurl,Dnsjava --labels baseline,head,javac --durations /dev/null > /dev/null
+        run: |
+          for platform in linux-x64 linux-arm64 windows-x64 windows-arm64 macos-x64 macos-arm64; do
+            python3 scripts/plan.py --platform "$platform" --projects JquickCurl,Dnsjava --labels baseline,head,javac --durations /dev/null > /dev/null
+          done

@@ -9,7 +9,15 @@ set -uo pipefail
 NAME="$1"
 LABEL="$2"
 ECJ_VERSION="$3"
-ROOT="$(pwd)"
+# everything below uses paths that the shell and the native programs both understand (D:/a/... on Windows)
+. "$(dirname "$0")/platform.sh"
+if [ "$PLATFORM_OS" = windows ]; then
+  HOME="$(native_path "$HOME")"
+  export HOME
+  [ -z "${JFR_FILE:-}" ] || JFR_FILE="$(native_path "$JFR_FILE")"
+  [ -z "${MERAPI_MAVEN_JAR:-}" ] || MERAPI_MAVEN_JAR="$(native_path "$MERAPI_MAVEN_JAR")"
+fi
+ROOT="$(native_path "$(pwd)")"
 CONFIG="$ROOT/projects.json"
 
 field() { jq -r --arg n "$NAME" ".[] | select(.name==\$n) | .$1 // empty" "$CONFIG"; }
@@ -34,7 +42,8 @@ if [ -n "${CLASS_DIGESTS:-}" ]; then
   DIR="$ROOT/work/$NAME"
   # released when the script ends, even when it is killed (the build does not inherit it: a Gradle daemon would keep it)
   exec 9>"$DIR.lock"
-  flock -n 9 || { echo "another build of $NAME uses $DIR" | tee -a "$LOG" >&2; exit 1; }
+  # no flock on macOS and Windows
+  ! command -v flock >/dev/null || flock -n 9 || { echo "another build of $NAME uses $DIR" | tee -a "$LOG" >&2; exit 1; }
 fi
 : > "$LOG"
 
@@ -76,7 +85,12 @@ fi
 export ECJ_JAR ROOT
 export MVNW_REPOURL=https://maven-central.storage-download.googleapis.com/maven2
 if [ "${GITHUB_ACTIONS:-}" = true ] && ! grep -q 'oss\.sonatype\.org' /etc/hosts; then
-  echo "127.0.0.1 oss.sonatype.org" | sudo tee -a /etc/hosts >/dev/null || true
+  if [ "$PLATFORM_OS" = windows ]; then
+    HOSTS="$(cygpath -u "$SYSTEMROOT")/System32/drivers/etc/hosts"
+    grep -q 'oss\.sonatype\.org' "$HOSTS" || printf '\r\n127.0.0.1 oss.sonatype.org\r\n' >> "$HOSTS" || true
+  else
+    echo "127.0.0.1 oss.sonatype.org" | sudo tee -a /etc/hosts >/dev/null || true
+  fi
 fi
 [ -z "$OVERRIDE_ARGS" ] || export ECJ_OVERRIDE_COMPILER_ARGS=1
 [ -z "$NO_MODULE_PATH" ] || export ECJ_NO_MODULE_PATH=1
@@ -89,7 +103,7 @@ if [ "$ECJ_VERSION" = merapi ]; then
     mkdir -p "$SAMPLY_DIR/$NAME"
     SAMPLY_PREFIX="$SAMPLY_DIR/$NAME/merapi"
   fi
-  if ! MERAPI_JAVAC="$(SAMPLY_PREFIX="$SAMPLY_PREFIX" bash "$ROOT/scripts/merapi-jdk.sh" "${MERAPI:-$ROOT/merapi}" "$JDK_HOME" "$DIR.merapi-jdk" 2>>"$LOG")"; then
+  if ! MERAPI_JAVAC="$(SAMPLY_PREFIX="$SAMPLY_PREFIX" bash "$ROOT/scripts/merapi-jdk.sh" "${MERAPI:-$ROOT/merapi$EXE}" "$JDK_HOME" "$DIR.merapi-jdk" 2>>"$LOG")"; then
     echo "merapi missing" > "$ROOT/results/$NAME-$LABEL.status"
     exit 0
   fi
@@ -324,7 +338,7 @@ if [ -s "$ECJ_JVM_ARGS_FILE" ]; then
     else
       echo "== JVM option of the compiler arguments that this JDK refuses, dropped: $option" >>"$LOG"
     fi
-  done < <(sort -u "$ECJ_JVM_ARGS_FILE")
+  done < <(tr -d '\r' < "$ECJ_JVM_ARGS_FILE" | sort -u)
   if [ -n "$JVM_ARGS" ]; then
     export MAVEN_OPTS="$MAVEN_OPTS$JVM_ARGS"
     echo "== JVM options of the compiler arguments:$JVM_ARGS" >>"$LOG"
@@ -346,7 +360,7 @@ BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dformatter.skip=true -Dspring-javaformat.skip
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dpgpverify.skip=true"
 BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dgib.disable=true -Dgib.enabled=false"
 if { [ "$ECJ_VERSION" = javac ] || { [ "$ECJ_VERSION" = merapi ] && [ -n "$ECJ_EFFECTIVE_POM" ] && python3 "$ROOT/scripts/enable-ecj-maven.py" "$ECJ_EFFECTIVE_POM" compiler-supports-proc >/dev/null 2>&1; }; } && [ -f pom.xml ] \
-    && [ "$("${JAVA_HOME:+$JAVA_HOME/bin/}java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p')" -ge 23 ] 2>/dev/null \
+    && [ "$("${JAVA_HOME:+$JAVA_HOME/bin/}java" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p' | tr -d '\r')" -ge 23 ] 2>/dev/null \
     && [ "$ORIGINAL_PROC_SET" = 0 ] \
     && ! grep -qsE -e '<proc>|maven\.compiler\.proc|-proc:' "${ECJ_EFFECTIVE_POM:-/dev/null}"; then
   BASE_MAVEN_ARGS="$BASE_MAVEN_ARGS -Dmaven.compiler.proc=full"
@@ -365,6 +379,15 @@ CLASS_FILES=( \( -path '*/target/classes/*' -o -path '*/target/test-classes/*' -
 clean_build() {
   # drop the compiled classes so that the next build compiles everything again
   find . -type d \( -path '*/target/classes' -o -path '*/target/test-classes' -o -path '*/build/classes' -o -path './out-java.*' -o -path '*/target/generated-sources/annotations' -o -path '*/target/generated-test-sources/test-annotations' \) -prune -exec rm -rf {} + 2>/dev/null
+}
+
+# The log with the paths of $DIR as the shell writes them: on Windows, the compilers print D:\a\b and Maven /D:/a/b
+plain_log() {
+  if [ "$PLATFORM_OS" = windows ]; then
+    tr -d '\r' < "$LOG" | sed -E 's#\\#/#g; s#(^|[ (])/([A-Za-z]:/)#\1\2#g'
+  else
+    cat "$LOG"
+  fi
 }
 
 # Elapsed seconds, user and system CPU seconds and peak resident set size (KB) of the whole process tree.
@@ -405,7 +428,13 @@ measured_build() {
   fi
   if [ -z "$profiled" ]; then
     export MAVEN_OPTS="${MAVEN_OPTS// -XX:+UnlockDiagnosticVMOptions -XX:+DumpPerfMapAtExit/}"
-    /usr/bin/time -f '%e %U %S %M' -o "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
+    if [ "$PLATFORM_OS" = linux ]; then
+      /usr/bin/time -f '%e %U %S %M' -o "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash -c "$CMD" >"$rd/run.log" 2>&1 9>&-
+    else
+      # the command in a file: its quotes do not survive the way through a native program on Windows
+      printf '%s\n' "$CMD" > "$rd/command.sh"
+      python3 "$ROOT/scripts/measure.py" "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash "$rd/command.sh" >"$rd/run.log" 2>&1 9>&-
+    fi
     rc=$?
   fi
   [ -z "$SAMPLY_MAVEN" ] || [ -n "${SHARED_RUNNER:-}" ] || find /tmp -maxdepth 1 -name 'perf-*.map' -newer "$DIR.attempt-start" -delete 2>/dev/null
@@ -484,7 +513,7 @@ fi
 if [ "$STATUS" = 0 ]; then
   SILENT_COMPILE_ERRORS=0
   if [ "$ECJ_VERSION" = javac ] || [ "$ECJ_VERSION" = merapi ]; then
-    grep -qE "^([0-9:.]+ )?\[ERROR\] $DIR/?[^:]*\.java:\[[0-9]+,[0-9]+\]" "$LOG" && SILENT_COMPILE_ERRORS=1
+    grep -qE "^([0-9:.]+ )?\[ERROR\] $DIR/?[^:]*\.java:\[[0-9]+,[0-9]+\]" <(plain_log) && SILENT_COMPILE_ERRORS=1
   else
     grep -qE '^[0-9]+\. ERROR in ' "$LOG" && SILENT_COMPILE_ERRORS=1
   fi
@@ -539,9 +568,9 @@ if [ "$STATUS" = 0 ]; then
   : > "$ROOT/results/$NAME-$LABEL.errors"
 else
   {
-    sed -n -E "s#^([0-9:.]+ )?\[ERROR\] $DIR/?([^:]*\.java):\[([0-9]+),[0-9]+\] (.*)#\2:\3 \4#p" "$LOG"
-    sed -n -E "s#^$DIR/?([^:]*\.java):([0-9]+): error: (.*)#\1:\2 \3#p" "$LOG"
-    awk -v d="$DIR/" '/^[0-9]+\. ERROR in /{sub(d,""); f=$4; l=$7; sub(/\)/,"",l); getline; getline; getline; print f ":" l " " $0}' "$LOG"
+    sed -n -E "s#^([0-9:.]+ )?\[ERROR\] $DIR/?([^:]*\.java):\[([0-9]+),[0-9]+\] (.*)#\2:\3 \4#p" <(plain_log)
+    sed -n -E "s#^$DIR/?([^:]*\.java):([0-9]+): error: (.*)#\1:\2 \3#p" <(plain_log)
+    awk -v d="$DIR/" '/^[0-9]+\. ERROR in /{sub(d,""); f=$4; l=$7; sub(/\)/,"",l); getline; getline; getline; print f ":" l " " $0}' <(plain_log)
   } | sort -u > "$ROOT/results/$NAME-$LABEL.errors"
 fi
 PROFILER="${PROFILER:-}" python3 "$ROOT/scripts/metrics.py" 0 0 "$RUNS"/* > "$ROOT/results/$NAME-$LABEL.metrics" 2>>"$LOG" || true

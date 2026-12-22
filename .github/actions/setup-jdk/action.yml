@@ -3,7 +3,7 @@ description: >
   Installs an exact Temurin JDK update from the archive that jdk-downloads.json gives for it, without api.adoptium.net.
   setup-java with "distribution: temurin" asks api.adoptium.net which build an update is, even for an exact version;
   Cloudflare in front of it blocks some runner addresses ("Sorry, you have been blocked") and then every attempt of the
-  job fails. The archive itself comes from the GitHub releases of Adoptium, as with setup-java.
+  job fails. The archive is that of the system and the architecture of the runner. It comes from the GitHub releases of Adoptium, as with setup-java.
 inputs:
   version:
     description: "exact JDK update (a key of jdk-downloads.json), for example 27.0.1"
@@ -17,19 +17,23 @@ runs:
         VERSION: ${{ inputs.version }}
       run: |
         downloads="$GITHUB_WORKSPACE/jdk-downloads.json"
-        url=$(jq -er --arg v "$VERSION" '.[$v].url' "$downloads") \
-          && sha256=$(jq -er --arg v "$VERSION" '.[$v].sha256' "$downloads") \
-          || { echo "::error::no url and sha256 of JDK $VERSION in jdk-downloads.json"; exit 1; }
-        archive="$RUNNER_TEMP/jdk-$VERSION.tar.gz"
+        . "$GITHUB_WORKSPACE/scripts/platform.sh"
+        platform="$PLATFORM_OS-$PLATFORM_ARCH"
+        url=$(jq -er --arg v "$VERSION" --arg p "$platform" '.[$v][$p].url' "$downloads") \
+          && sha256=$(jq -er --arg v "$VERSION" --arg p "$platform" '.[$v][$p].sha256' "$downloads") \
+          || { echo "::error::no url and sha256 of JDK $VERSION for $platform in jdk-downloads.json"; exit 1; }
+        case "$url" in *.zip) extension=zip ;; *) extension=tar.gz ;; esac
+        archive="$(native_path "$RUNNER_TEMP")/jdk-$VERSION.$extension"
         curl -fsSL --retry 30 --retry-all-errors --retry-delay 30 --retry-max-time 900 -o "$archive" "$url"
         echo "$sha256  $archive" | sha256sum -c --quiet
         echo "archive=$archive" >> "$GITHUB_OUTPUT"
+        echo "architecture=$PLATFORM_ARCH" >> "$GITHUB_OUTPUT"
     - uses: actions/setup-java@v5
       with:
         distribution: jdkfile
         jdk-file: ${{ steps.download.outputs.archive }}
         java-version: ${{ inputs.version }}
-        architecture: x64
+        architecture: ${{ steps.download.outputs.architecture }}
         # the vendor of the toolchains.xml that setup-java writes, as with "distribution: temurin"
         mvn-toolchain-vendor: temurin
     # the large builds need the free space of the runner

@@ -3,7 +3,7 @@
 
 usage: metrics.py <warmed: 1 when a warm-up build ran first> <offline: 1 when the builds ran with mvn -o> <run directory>...
 Every run directory holds `time` (written by /usr/bin/time -f '%e %U %S %M': seconds, user and system CPU seconds,
-peak resident set size in KB), `gc-<pid>.log` files (-Xlog:gc,gc+cpu), `run.log` (the Maven output with time stamps)
+peak resident set size in KB; by measure.py on macOS and Windows), `gc-<pid>.log` files (-Xlog:gc,gc+cpu), `run.log` (the Maven output with time stamps)
 and `classes` (number and size in bytes of the class files produced). The reported run is the median one by wall time.
 """
 import json
@@ -52,7 +52,8 @@ def parse(run):
     times = (run / 'time').read_text().split()[-4:] if (run / 'time').exists() else []
     if len(times) != 4:
         return None
-    wall, user, system, rss_kb = (float(x) for x in times)
+    wall, user, system = (float(x) for x in times[:3])
+    rss_kb = None if times[3] == '-' else float(times[3])   # not measured on Windows (scripts/measure.py)
     pauses, full, heap_peak, alloc, gc_cpu = [], 0, 0, 0, 0.0
     for log in sorted(run.glob('gc-*.log')):
         after = 0
@@ -76,7 +77,7 @@ def parse(run):
         classes, class_bytes = (int(x) for x in (run / 'classes').read_text().split()[:2])
         produced = {'classes': classes, 'class_kb': round(class_bytes / 1024)}
     return {
-        'wall_s': wall, 'cpu_s': round(user + system, 2), 'rss_mb': round(rss_kb / 1024),
+        'wall_s': wall, 'cpu_s': round(user + system, 2), 'rss_mb': None if rss_kb is None else round(rss_kb / 1024),
         'compile_s': compile_seconds(run / 'run.log'),
         'gc_count': len(pauses), 'gc_full': full, 'gc_pause_total_ms': round(sum(pauses), 1),
         'gc_pause_max_ms': round(max(pauses, default=0.0), 1), 'gc_cpu_s': round(gc_cpu, 2),

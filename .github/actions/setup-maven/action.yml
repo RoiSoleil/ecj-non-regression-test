@@ -30,4 +30,5 @@ runs:
           [ -n "$ok" ] || { echo "::error::Maven 3.9.9 could not be downloaded"; exit 1; }
         fi
         tar xzf "$ARCHIVE" -C "$HOME"
-        echo "$HOME/apache-maven-3.9.9/bin" >> "$GITHUB_PATH"
+        . "$GITHUB_WORKSPACE/scripts/platform.sh"
+        native_path "$HOME/apache-maven-3.9.9/bin" >> "$GITHUB_PATH"
