@@ -34,10 +34,13 @@ for m in $MODULES; do
     java ${HEAP_OPTS:--Xms4g -Xmx4g -XX:+UseG1GC} ${JFR_OPTS:-} ${GC_OPTS:-} -m jdk.compiler/com.sun.tools.javac.Main -nowarn -Xmaxerrs 1000000 \
       -proc:none --patch-module "$m=src/$m" -d "out-$m" "@files-$m.txt" || status=1
   else
-    # on Windows, ECJ looks for the path of --patch-module, as it is given, at the start of the file names, in which it
-    # has replaced / by \ (Main.handlePatchModule): with a / no source file belongs to the module
+    # on Windows, ECJ finds the files of --patch-module by the prefix <path>\ in the file names as they are given
+    # (Main.handlePatchModule): with / in them, no source file belongs to the module
     patch="src/$m"
-    [ "$PLATFORM_OS" != windows ] || patch="src\\$m"
+    if [ "$PLATFORM_OS" = windows ]; then
+      patch="src\\$m"
+      sed -i 's#/#\\#g' "files-$m.txt"
+    fi
     java ${HEAP_OPTS:--Xms4g -Xmx4g -XX:+UseG1GC} ${JFR_OPTS:-} ${GC_OPTS:-} -cp "$ECJ_JAR" org.eclipse.jdt.internal.compiler.batch.Main "-$RELEASE" -nowarn -maxProblems 1000000 \
       -proceedOnError --patch-module "$m=$patch" -d none "@files-$m.txt" || status=1
   fi
