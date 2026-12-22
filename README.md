@@ -379,7 +379,14 @@ The JDK project needs a JDK with `lib/src.zip`; otherwise set `JDK_SRC_DIR` to a
 * The scripts are the same on every platform: the `setup-platform` action installs bash 5 and the GNU tools (from conda-forge) on macOS,
   Windows runs them in Git Bash, and `scripts/platform.sh` holds what differs. `scripts/measure.py` replaces
   `/usr/bin/time` on macOS and Windows; the peak memory is not measured on Windows.
-* The samply profiles of Merapi are recorded on Linux only.
+* samply profiles Merapi on every platform (`scripts/samply-record.sh`):
+  * Windows: samply records the system through `xperf`, which the job installs with the Windows ADK. One profile per
+    project, of the whole build (`maven.json.gz`, 250 Hz), also for Gradle, the JDK project and the fork mode. Merapi is
+    built with its `.pdb` files, for the names of its functions. The code of the kernel and the JIT code have no names.
+  * Windows arm64: samply has no binary for it, and gives every sample a CPU time of 0 there. The `build-merapi` job builds
+    it from its sources with `settings/samply-windows-arm64.patch`.
+  * macOS: samply works through `DYLD_INSERT_LIBRARIES`, which kills the programs of the system on the runners. Only
+    Merapi, or the `java` of Maven through a `JAVA_HOME` of links, gets it. The JIT code has no names.
 * Only the runs on Linux x64 are published on the dashboard: its trends, and the durations that plan the jobs, are those
   of one platform. The results of the others are in the summary and the artifacts of the run.
 * The JDK project leaves out `java.desktop` on macOS and Windows: their `src.zip` has X11 and GTK sources without the
