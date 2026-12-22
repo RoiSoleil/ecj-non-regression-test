@@ -33,15 +33,16 @@ rm -f "$PROFILE" "${PROFILE%.gz}.syms.json" "$PROFILE.log" "$PROFILE.notstarted"
 
 SHELL_COMMAND=(/usr/bin/env SAMPLY_RECORD_TAG="$TAG" /bin/bash)
 if [ "$PLATFORM_OS" = macos ]; then
-  # samply reaches the processes there through DYLD_INSERT_LIBRARIES, which macOS removes from the environment of its own
-  # programs (/bin/sh, /usr/bin/env) and so of all that they start: a bash that is not one of them, and the value in
-  # SAMPLY_DYLD for the java of Maven (run-project.sh). The tag stays out of the arguments, which ps shows too
+  # samply reaches the processes there through DYLD_INSERT_LIBRARIES. The programs of macOS (/bin/sh, /usr/bin/env) lose
+  # it, and all that they start, or are killed by it when SIP is off, as on the runners of GitHub: a bash that is not
+  # one of them. With SAMPLY_ONLY_JAVA the command only gets the value as SAMPLY_DYLD, for the java of Maven
+  # (run-project.sh). The tag stays out of the arguments, which ps shows too
   printf '%s' "$TAG" > "$WORK/tag"
   SHELL_COMMAND=("$BASH")
 fi
 exec 5<&0 7>&1 8>&2
 "$SAMPLY" record --save-only --no-open --unstable-presymbolicate --rate "${SAMPLY_RATE:-1000}" -o "$PROFILE" -- \
-  "${SHELL_COMMAND[@]}" -c 'work="$1"; shift; if [ -f "$work/tag" ]; then export SAMPLY_RECORD_TAG="$(<"$work/tag")" SAMPLY_DYLD="${DYLD_INSERT_LIBRARIES:-}"; fi; : > "$work/started"; "$@" 1>&7 2>&8 7>&- 8>&-; echo $? > "$work/status"' \
+  "${SHELL_COMMAND[@]}" -c 'work="$1"; shift; if [ -f "$work/tag" ]; then export SAMPLY_RECORD_TAG="$(<"$work/tag")" SAMPLY_DYLD="${DYLD_INSERT_LIBRARIES:-}"; [ -z "${SAMPLY_ONLY_JAVA:-}" ] || unset DYLD_INSERT_LIBRARIES; fi; : > "$work/started"; "$@" 1>&7 2>&8 7>&- 8>&-; echo $? > "$work/status"' \
   _ "$WORK" "$@" <&5 5<&- >> "$PROFILE.log" 2>&1 &
 SAMPLY_PID=$!
 exec 5<&- 7>&- 8>&-

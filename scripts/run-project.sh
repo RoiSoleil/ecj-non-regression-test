@@ -413,12 +413,20 @@ measured_build() {
   if [ -n "$SAMPLY_MAVEN" ] && [ "$PLATFORM_OS" != linux ]; then
     printf '%s\n' "$CMD" > "$rd/command.sh"
     if [ "$PLATFORM_OS" = macos ]; then
-      # mvn is a script of /bin/sh: give its java the DYLD_INSERT_LIBRARIES that macOS took away (samply-record.sh)
-      printf '%s\n' '#!/bin/sh' '[ -z "$SAMPLY_DYLD" ] || export DYLD_INSERT_LIBRARIES="$SAMPLY_DYLD"' 'exec "$JAVA_HOME/bin/java" "$@"' > "$rd/java"
+      # only the java of Maven gets the library of samply (samply-record.sh), with one that takes it out of its
+      # environment: macOS kills its own programs (/bin/sh) when java starts them with it
+      echo '#include <stdlib.h>
+        __attribute__((constructor)) static void clean(void) { unsetenv("DYLD_INSERT_LIBRARIES"); }' > "$rd/clean.c"
+      clang -dynamiclib -o "$rd/clean.dylib" "$rd/clean.c" >>"$LOG" 2>&1 || echo "== no clang: no profile of the java of Maven" >>"$LOG"
+      {
+        echo '#!/bin/sh'
+        printf '[ -z "$SAMPLY_DYLD" ] || [ ! -f %q ] || export DYLD_INSERT_LIBRARIES="$SAMPLY_DYLD":%q\n' "$(realpath "$rd")/clean.dylib" "$(realpath "$rd")/clean.dylib"
+        echo 'exec "$JAVA_HOME/bin/java" "$@"'
+      } > "$rd/java"
       chmod +x "$rd/java"
       printf 'export JAVACMD=%q\n%s\n' "$(realpath "$rd/java")" "$CMD" > "$rd/command.sh"
     fi
-    SAMPLY_RATE="${SAMPLY_MAVEN_RATE:-250}" bash "$ROOT/scripts/samply-record.sh" "$SAMPLY_MAVEN" \
+    SAMPLY_ONLY_JAVA=1 SAMPLY_RATE="${SAMPLY_MAVEN_RATE:-250}" bash "$ROOT/scripts/samply-record.sh" "$SAMPLY_MAVEN" \
       python3 "$ROOT/scripts/measure.py" "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash "$rd/command.sh" >"$rd/run.log" 2>&1 9>&-
     rc=$?
     profiled=1
