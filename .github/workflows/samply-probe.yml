@@ -1,0 +1,18 @@
+name: samply probe (temporary)
+on:
+  push:
+    paths: [.github/workflows/samply-probe.yml, scripts/probe-analyze.py]
+permissions: { contents: read, actions: read }
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] } }
+    steps:
+      - uses: actions/checkout@v7
+      - env: { GH_TOKEN: "${{ github.token }}", RUN: "51039206074", PART: "${{ matrix.part }}" }
+        run: |
+          for p in 1 2 3 4 5; do gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100&page=$p" --jq '.artifacts[]|select(.name|startswith("samply-"))|"\(.id) \(.name)"'; done | sort -k2 | awk -v p="$PART" 'NR%12==p' > list
+          cat list
+          while read -r id name; do mkdir -p "a/$name"; gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > z.zip && unzip -q z.zip -d "a/$name"; rm -f z.zip; done < list
+          du -sh a; python3 scripts/probe-analyze.py a
