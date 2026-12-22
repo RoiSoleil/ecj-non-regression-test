@@ -76,8 +76,8 @@ with `javac`. Merapi only compiles a subset of Java yet (no generics, inner clas
 fail with "... is not implemented yet" errors, so the label is off by default and only runs on a few small projects
 (see [Run it](#run-it)).
 
-* `scripts/build-merapi.sh <merapi checkout> <output> [<jar>]` builds Merapi (`cargo build --release`) and copies the
-  binary to `<output>` (unless `<output>` is empty); with `<jar>`, it also builds `libmerapi_jni.so` (`--profile release-jni`) and
+* `scripts/build-merapi.sh <merapi checkout> <output> [<jar>]` builds Merapi for the platform it runs on (`cargo build --release`) and copies the
+  binary to `<output>` (unless `<output>` is empty); with `<jar>`, it also builds `libmerapi_jni.so` (`libmerapi_jni.dylib`, `merapi_jni.dll`) (`--profile release-jni`) and
   `java/merapi-maven` with it (`-Dmerapi.natives`), and copies the jar to `<jar>`.
 * Input `merapi_mode` of the workflow (`MERAPI_MODE` of `run-project.sh`): `in-process` (default) or `fork`. In
   process, `run-project.sh` copies the jar of `MERAPI_MAVEN_JAR` (default: `merapi-maven.jar` at the root of this
@@ -109,7 +109,8 @@ fail with "... is not implemented yet" errors, so the label is off by default an
 * `scripts/merapi-jdk.sh <merapi binary> <JDK> <directory>` makes a copy of the JDK of the build out of symbolic links
   whose `bin/javac` is a wrapper of Merapi: run as `javac` (Merapi then speaks like `javac`: messages, exit codes), with
   the `JAVA_HOME` of the real JDK, and it appends its arguments to the file of `MERAPI_INVOCATIONS`. Gradle checks that
-  the executable of a forked compilation belongs to a JDK, hence the whole JDK and not the binary alone.
+  the executable of a forked compilation belongs to a JDK, hence the whole JDK and not the binary alone. On Windows,
+  where a script cannot be that `javac`, the wrapper is a small executable (`scripts/merapi-javac.rs`).
 * `scripts/run-project.sh <project> merapi merapi` builds the project with the binary of `MERAPI` (default: `merapi`
   at the root of this repository). No patch, no Lombok agent: Maven builds go through `scripts/enable-ecj-maven.py <pom>
   merapi`, which keeps the compiler configuration of every `maven-compiler-plugin` (build, `pluginManagement`,
@@ -233,7 +234,7 @@ successfully tested commit gets a `tested/<sha>` tag, a failing run is retried t
 ### Reliability
 
 A run must only fail for the compiler. Besides the second build of the suspect projects:
-* the environment is fixed: the runner image (`ubuntu-24.04`), Maven (3.9.9) and the exact JDK of each feature
+* the environment is fixed: the runner image (`ubuntu-24.04`, or the one of the [platform](#platforms)), Maven (3.9.9) and the exact JDK of each feature
   release (`jdks.json`). A new JDK update changes the results (removed APIs, a source level the baseline ECJ does not
   know): update `jdks.json` in a commit of its own, with the archive and checksum of the update in
   `jdk-downloads.json`, and check its run. The JDK comes straight from the GitHub releases of Adoptium:
@@ -283,6 +284,8 @@ A run must only fail for the compiler. Besides the second build of the suspect p
 
 *Actions > ECJ Non-regression Builds > Run workflow*
 
+* `os` (`linux`, `windows`, `macos`) and `arch` (`x64`, `arm64`): the platform of the builds, see
+  [Platforms](#platforms). Default: Linux x64, the platform of the nightly runs.
 * `ecj_ref`: branch, tag or commit of `eclipse.jdt.core` (a pull request head works: `refs/pull/<n>/head`).
   Default: `master`.
 * `baseline`: released ECJ version to compare with (default: the latest release on Maven Central).
@@ -310,7 +313,7 @@ A run must only fail for the compiler. Besides the second build of the suspect p
   all three), so that main only has projects that build.
 * `jdk`: JDK of the builds, unless a project gives its own (`"jdk"` in `projects.json`). Default: 27.
 * `labels`: `baseline`, `head`, `javac`, `merapi` (default: the first three; a run with a selection of labels does not publish the dashboard, except as a partial run when it has `merapi`). `javac` alone tries new
-  projects. `merapi` builds Merapi in the `build-ecj` job and builds the projects with it, like the other compilers:
+  projects. `merapi` builds Merapi in the `build-merapi` job and builds the projects with it, like the other compilers:
   without `projects`, it builds every project (or, with `failed_from`, its failed projects among them), with all its
   labels: `labels=javac,merapi` compares Merapi with `javac` on them. The nightly runs never build it.
 * `merapi_ref`: branch, tag or commit of [RoiSoleil/merapi](https://github.com/RoiSoleil/merapi) for the `merapi`
@@ -355,6 +358,31 @@ python3 scripts/perf-compare.py results javac merapi
 
 The JDK project needs a JDK with `lib/src.zip`; otherwise set `JDK_SRC_DIR` to a directory with one folder per module
 (and `JDK_MODULES` to choose the modules).
+
+### Platforms
+
+| `os` | `arch` | Runner | Default JDK |
+|---|---|---|---|
+| `linux` | `x64` | `ubuntu-24.04` | 27 |
+| `linux` | `arm64` | `ubuntu-24.04-arm` | 27 |
+| `windows` | `x64` | `windows-2025` | 27 |
+| `windows` | `arm64` | `windows-11-arm` | 21 (21.0.12) |
+| `macos` | `x64` | `macos-15-intel` | 25 |
+| `macos` | `arm64` | `macos-15` | 27 |
+
+* Only the builds of the projects, and of Merapi (native code: the compiler and the JNI library of `merapi-maven`, in
+  the `build-merapi` job), run on the platform. The ECJ jar is the same everywhere: it is built, and the results are
+  compared, on Linux x64.
+* Adoptium does not publish every JDK for every platform: no JDK 27 for macOS x64, and for Windows arm64 only JDK 21, an
+  update behind. `jdk-downloads.json` holds the archives of each platform, and `scripts/plan.py` leaves out the
+  projects whose `jdk` the platform does not have (the summary of the `setup` job names them).
+* The scripts are the same on every platform: the `setup-platform` action installs bash 5 and the GNU tools on macOS,
+  Windows runs them in Git Bash, and `scripts/platform.sh` holds what differs. `scripts/measure.py` replaces
+  `/usr/bin/time` on macOS and Windows; the peak memory is not measured on Windows.
+* The samply profiles of Merapi are recorded on Linux only.
+* Only the runs on Linux x64 are published on the dashboard: its trends, and the durations that plan the jobs, are those
+  of one platform. The results of the others are in the summary and the artifacts of the run.
+* The projects were chosen because they build on Linux x64: some may not build elsewhere, with `javac` either.
 
 ## Known limits
 
