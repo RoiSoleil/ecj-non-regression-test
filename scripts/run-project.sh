@@ -99,7 +99,7 @@ export MERAPI_JAVAC="" MERAPI_INVOCATIONS="" MERAPI_MODE="${MERAPI_MODE:-in-proc
 if [ "$ECJ_VERSION" = merapi ]; then
   JDK_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(realpath "$(command -v java)")")")}"
   SAMPLY_PREFIX=""
-  if [ -n "${SAMPLY_DIR:-}" ] && [ -n "${SAMPLY:-}" ] && { [ "$PLATFORM_OS" = windows ] || [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le -1 ]; }; then
+  if [ -n "${SAMPLY_DIR:-}" ] && [ -n "${SAMPLY:-}" ] && { [ "$PLATFORM_OS" != linux ] || [ "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 4)" -le -1 ]; }; then
     mkdir -p "$SAMPLY_DIR/$NAME"
     SAMPLY_PREFIX="$SAMPLY_DIR/$NAME/merapi"
   fi
@@ -310,14 +310,16 @@ export MAVEN_OPTS="${MAVEN_OPTS:-} $HEAP_OPTS -Xss4m -Dgrape.config=$ROOT/settin
 SAMPLY_MAVEN=""
 if [ "$ECJ_VERSION" = merapi ] && [ "$MERAPI_MODE" != fork ]; then
   export MAVEN_OPTS="$MAVEN_OPTS --enable-native-access=ALL-UNNAMED"
-  # on Windows the whole build of every project, also of those that fork Merapi (Gradle, the JDK): samply records the
-  # system there, one recording at a time; and its JVM has no perf map
-  if [ -n "$SAMPLY_PREFIX" ] && [ "$PLATFORM_OS" = windows ]; then
+  if [ -n "$SAMPLY_PREFIX" ] && grep -qE '(^|[ /;&(])mvnw?( |$)' <<<"$CMD"; then
     SAMPLY_MAVEN="$SAMPLY_DIR/$NAME/maven.json.gz"
-  elif [ -n "$SAMPLY_PREFIX" ] && grep -qE '(^|[ /;&(])mvnw?( |$)' <<<"$CMD"; then
-    SAMPLY_MAVEN="$SAMPLY_DIR/$NAME/maven.json.gz"
-    export MAVEN_OPTS="$MAVEN_OPTS -XX:+UnlockDiagnosticVMOptions -XX:+DumpPerfMapAtExit"
+    # the perf map only exists on Linux
+    [ "$PLATFORM_OS" != linux ] || export MAVEN_OPTS="$MAVEN_OPTS -XX:+UnlockDiagnosticVMOptions -XX:+DumpPerfMapAtExit"
   fi
+fi
+# On Windows the whole build of every project, also of those that fork Merapi (Gradle, the JDK, the mode fork): samply
+# records the system there, one recording at a time
+if [ "$ECJ_VERSION" = merapi ] && [ "$PLATFORM_OS" = windows ] && [ -n "$SAMPLY_PREFIX" ]; then
+  SAMPLY_MAVEN="$SAMPLY_DIR/$NAME/maven.json.gz"
 fi
 # Lombok generates its members in javac through an annotation processor, but in ECJ only through its Java agent, which
 # patches the compiler in the JVM that runs it (Maven's, plexus-compiler-eclipse compiles in process). Without it a
@@ -408,8 +410,14 @@ measured_build() {
   # a build that hangs (HummerRisk waited 3.5 hours for nothing) must not hold the whole job: the longest build, NiFi
   # with javac, takes about 75 minutes. It exits with 124, or 137 when the build ignored SIGTERM and was killed
   local rc=0 profiled=""
-  if [ -n "$SAMPLY_MAVEN" ] && [ "$PLATFORM_OS" = windows ]; then
+  if [ -n "$SAMPLY_MAVEN" ] && [ "$PLATFORM_OS" != linux ]; then
     printf '%s\n' "$CMD" > "$rd/command.sh"
+    if [ "$PLATFORM_OS" = macos ]; then
+      # mvn is a script of /bin/sh: give its java the DYLD_INSERT_LIBRARIES that macOS took away (samply-record.sh)
+      printf '%s\n' '#!/bin/sh' '[ -z "$SAMPLY_DYLD" ] || export DYLD_INSERT_LIBRARIES="$SAMPLY_DYLD"' 'exec "$JAVA_HOME/bin/java" "$@"' > "$rd/java"
+      chmod +x "$rd/java"
+      printf 'export JAVACMD=%q\n%s\n' "$(realpath "$rd/java")" "$CMD" > "$rd/command.sh"
+    fi
     SAMPLY_RATE="${SAMPLY_MAVEN_RATE:-250}" bash "$ROOT/scripts/samply-record.sh" "$SAMPLY_MAVEN" \
       python3 "$ROOT/scripts/measure.py" "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash "$rd/command.sh" >"$rd/run.log" 2>&1 9>&-
     rc=$?

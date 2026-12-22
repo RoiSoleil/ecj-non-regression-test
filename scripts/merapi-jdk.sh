@@ -25,13 +25,16 @@ if [ "$PLATFORM_OS" = windows ]; then
   native_path "$OUT/bin/javac.exe"
   exit 0
 fi
+# macOS: not its own bash, which hides Merapi from samply (samply-record.sh)
+SHELL_PROGRAM=/bin/bash
+[ "$PLATFORM_OS" != macos ] || SHELL_PROGRAM="$BASH"
 {
   echo '#!/usr/bin/env bash'
   echo '[ -z "${MERAPI_INVOCATIONS:-}" ] || printf '"'"'%s\n'"'"' "$*" >> "$MERAPI_INVOCATIONS"'
   if [ -n "${SAMPLY:-}" ] && [ -n "${SAMPLY_PREFIX:-}" ]; then
     echo 'case "$*" in -version|-fullversion|--version) ;; *)'
     printf '  PROFILE=%q-$(date +%%s%%N)-$$.json.gz\n' "$SAMPLY_PREFIX"
-    printf '  SAMPLY=%q JAVA_HOME=%q bash %q "$PROFILE" /bin/bash -c '"'"'exec -a javac "$0" "$@"'"'"' %q "$@"\n' "$SAMPLY" "$JDK" "$(dirname "$(realpath "$0")")/samply-record.sh" "$MERAPI"
+    printf '  SAMPLY=%q JAVA_HOME=%q bash %q "$PROFILE" %q -c '"'"'exec -a javac "$0" "$@"'"'"' %q "$@"\n' "$SAMPLY" "$JDK" "$(dirname "$(realpath "$0")")/samply-record.sh" "$SHELL_PROGRAM" "$MERAPI"
     echo '  status=$?'
     echo '  [ -s "$PROFILE.log" ] || rm -f "$PROFILE.log"'
     echo '  [ -e "$PROFILE.notstarted" ] || { rm -f "$PROFILE.stopped"; exit "$status"; }'

@@ -143,25 +143,28 @@ jobs:
           echo "MERAPI_MODE=${MERAPI_MODE_INPUT:-in-process}" >> "$GITHUB_ENV"
           echo "MERAPI_MAVEN_JAR=$PWD/merapi-maven.jar" >> "$GITHUB_ENV"
           if [ "$MERAPI_MODE_INPUT" != fork ] && [ ! -f merapi-maven.jar ]; then echo "::warning::no merapi-maven jar: the Maven builds are reported as merapi missing"; fi
-      # Linux and Windows x64: samply needs a signed binary on macOS, and has none for Windows arm64
       - name: Install samply
-        if: matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Linux'
+        if: matrix.label == 'merapi' && inputs.samply != 'false' && runner.os != 'Windows'
         continue-on-error: true
         env:
           SAMPLY_VERSION: 0.13.1
-          SAMPLY_MACHINE: ${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}
-          SAMPLY_SHA256: ${{ runner.arch == 'ARM64' && 'aa465162b62830168775b7ff4804bc35049436dcbc29bb3d1ea9f580380ea06a' || '61875daad67888798690dea3cb2748279df6ac299c5c6a857d67eed7642473d9' }}
         run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) TARGET=x86_64-unknown-linux-gnu SHA256=61875daad67888798690dea3cb2748279df6ac299c5c6a857d67eed7642473d9 ;;
+            Linux-ARM64) TARGET=aarch64-unknown-linux-gnu SHA256=aa465162b62830168775b7ff4804bc35049436dcbc29bb3d1ea9f580380ea06a ;;
+            macOS-X64) TARGET=x86_64-apple-darwin SHA256=a57f05f9162d06c36df6d51425d976ac774a8cd6dbd84050e6303fa8bf813998 ;;
+            macOS-ARM64) TARGET=aarch64-apple-darwin SHA256=7597239aa3769e75058be5ed359dbfe067f5e7714a5f052c45dd81d509aec17f ;;
+          esac
           D="$RUNNER_TEMP/samply"
           mkdir -p "$D"
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$D/samply.tar.xz" "https://github.com/mstange/samply/releases/download/samply-v$SAMPLY_VERSION/samply-$SAMPLY_MACHINE-unknown-linux-gnu.tar.xz"
-          echo "$SAMPLY_SHA256  $D/samply.tar.xz" | sha256sum -c -
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$D/samply.tar.xz" "https://github.com/mstange/samply/releases/download/samply-v$SAMPLY_VERSION/samply-$TARGET.tar.xz"
+          echo "$SHA256  $D/samply.tar.xz" | sha256sum -c -
           tar -xJf "$D/samply.tar.xz" -C "$D" --strip-components=1
-          sudo sysctl -w kernel.perf_event_paranoid=-1
+          [ "$RUNNER_OS" != Linux ] || sudo sysctl -w kernel.perf_event_paranoid=-1
           "$D/samply" --version
           echo "SAMPLY=$D/samply" >> "$GITHUB_ENV"
       - name: Install samply and xperf
-        if: matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Windows' && runner.arch == 'X64'
+        if: matrix.label == 'merapi' && inputs.samply != 'false' && runner.os == 'Windows'
         continue-on-error: true
         shell: pwsh
         env:
@@ -171,9 +174,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $D = "$env:RUNNER_TEMP\samply"
           New-Item -ItemType Directory -Force $D | Out-Null
-          Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 10 -OutFile "$D\samply.zip" "https://github.com/mstange/samply/releases/download/samply-v$env:SAMPLY_VERSION/samply-x86_64-pc-windows-msvc.zip"
-          if ((Get-FileHash "$D\samply.zip").Hash -ne $env:SAMPLY_SHA256) { throw 'samply: wrong checksum' }
-          Expand-Archive -Force "$D\samply.zip" $D
+          if ($env:RUNNER_ARCH -eq 'ARM64') {
+            # samply has no binary for it: the build-merapi job built one
+            Copy-Item samply.exe $D
+          } else {
+            Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 10 -OutFile "$D\samply.zip" "https://github.com/mstange/samply/releases/download/samply-v$env:SAMPLY_VERSION/samply-x86_64-pc-windows-msvc.zip"
+            if ((Get-FileHash "$D\samply.zip").Hash -ne $env:SAMPLY_SHA256) { throw 'samply: wrong checksum' }
+            Expand-Archive -Force "$D\samply.zip" $D
+          }
           $samply = (Get-ChildItem -Recurse $D -Filter samply.exe | Select-Object -First 1).FullName
           # samply records through xperf, of the Windows Performance Toolkit
           $xperf = "${env:ProgramFiles(x86)}\Windows Kits\10\Windows Performance Toolkit\xperf.exe"
@@ -269,9 +277,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Hottest functions of Merapi
-        if: always() && matrix.label == 'merapi' && inputs.samply != 'false' && runner.os != 'macOS'
+        if: always() && matrix.label == 'merapi' && inputs.samply != 'false'
         # on Windows the profiles always hold the whole build
-        run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] && [ "$RUNNER_OS" = Linux ] || echo --lib merapi) | tee -a "$GITHUB_STEP_SUMMARY" || true
+        run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] && [ "$RUNNER_OS" != Windows ] || echo --lib merapi) | tee -a "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         if: always() && matrix.label == 'merapi'
         with:

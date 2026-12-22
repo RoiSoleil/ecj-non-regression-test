@@ -325,6 +325,19 @@ jobs:
         continue-on-error: true
         shell: bash
         run: bash scripts/build-merapi.sh merapi-src "" merapi-maven.jar | tee -a "$GITHUB_STEP_SUMMARY"
+      # samply has no binary for Windows arm64: from crates.io, with the checksums of its Cargo.lock
+      - uses: actions/cache@v6
+        id: samply
+        if: needs.setup.outputs.platform == 'windows-arm64' && github.event.inputs.samply != 'false'
+        with:
+          path: samply.exe
+          key: samply-0.13.1-windows-arm64
+      - name: Build samply
+        if: needs.setup.outputs.platform == 'windows-arm64' && github.event.inputs.samply != 'false' && steps.samply.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          cargo install samply --version 0.13.1 --locked --quiet --root "$RUNNER_TEMP/samply-root"
+          cp "$RUNNER_TEMP/samply-root/bin/samply.exe" .
       - uses: actions/upload-artifact@v7
         if: steps.merapi.outcome == 'success'
         with:
@@ -335,6 +348,7 @@ jobs:
             merapi-javac.exe
             merapi.pdb
             merapi_jni.pdb
+            samply.exe
             merapi-maven.jar
           if-no-files-found: warn
 

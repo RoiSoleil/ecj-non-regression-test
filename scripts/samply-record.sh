@@ -18,7 +18,7 @@ if [ "$PLATFORM_OS" = windows ]; then
     printf '> %q 2>&1\necho $? > %q\n' "$WORK/output" "$WORK/status"
   } > "$WORK/command.sh"
   (cd "${SAMPLY_SYMBOLS:-.}" && timeout -k 60 "$((${BUILD_TIMEOUT:-5400} + ${SAMPLY_TIMEOUT:-900}))" \
-    "$SAMPLY" record --save-only --no-open --unstable-presymbolicate --rate "${SAMPLY_RATE:-1000}" -o "$(native_path "$PROFILE")" \
+    "$SAMPLY" record ${SAMPLY_FLAGS:-} --save-only --no-open --unstable-presymbolicate --rate "${SAMPLY_RATE:-1000}" -o "$(native_path "$PROFILE")" \
     -- "$(native_path "$(command -v bash)")" "$(native_path "$WORK/command.sh")") > "$PROFILE.log" 2>&1
   echo "samply-record: samply exited with $?, profile of $(stat -c %s "$PROFILE" 2>/dev/null || echo 0) bytes" >> "$PROFILE.log"
   cat "$WORK/output"
@@ -31,9 +31,17 @@ TAG="samply-record-$$-$RANDOM$RANDOM"
 mkfifo "$WORK/status"
 rm -f "$PROFILE" "${PROFILE%.gz}.syms.json" "$PROFILE.log" "$PROFILE.notstarted" "$PROFILE.stopped"
 
+SHELL_COMMAND=(/usr/bin/env SAMPLY_RECORD_TAG="$TAG" /bin/bash)
+if [ "$PLATFORM_OS" = macos ]; then
+  # samply reaches the processes there through DYLD_INSERT_LIBRARIES, which macOS removes from the environment of its own
+  # programs (/bin/sh, /usr/bin/env) and so of all that they start: a bash that is not one of them, and the value in
+  # SAMPLY_DYLD for the java of Maven (run-project.sh). The tag stays out of the arguments, which ps shows too
+  printf '%s' "$TAG" > "$WORK/tag"
+  SHELL_COMMAND=("$BASH")
+fi
 exec 5<&0 7>&1 8>&2
 "$SAMPLY" record --save-only --no-open --unstable-presymbolicate --rate "${SAMPLY_RATE:-1000}" -o "$PROFILE" -- \
-  /usr/bin/env SAMPLY_RECORD_TAG="$TAG" /bin/bash -c 'work="$1"; shift; : > "$work/started"; "$@" 1>&7 2>&8 7>&- 8>&-; echo $? > "$work/status"' \
+  "${SHELL_COMMAND[@]}" -c 'work="$1"; shift; if [ -f "$work/tag" ]; then export SAMPLY_RECORD_TAG="$(<"$work/tag")" SAMPLY_DYLD="${DYLD_INSERT_LIBRARIES:-}"; fi; : > "$work/started"; "$@" 1>&7 2>&8 7>&- 8>&-; echo $? > "$work/status"' \
   _ "$WORK" "$@" <&5 5<&- >> "$PROFILE.log" 2>&1 &
 SAMPLY_PID=$!
 exec 5<&- 7>&- 8>&-
@@ -48,6 +56,12 @@ until read -r -t 1 STATUS <&6; do
 done
 
 lingering() {
+  if [ "$PLATFORM_OS" = macos ]; then
+    # -E: with the environment. In a file first: the grep must not find itself
+    /bin/ps -A -E -ww -o pid=,command= > "$WORK/ps" 2>/dev/null
+    grep -a -F "SAMPLY_RECORD_TAG=$TAG" "$WORK/ps" | awk '{print $1}'
+    return
+  fi
   grep -l -a -z -x -F "SAMPLY_RECORD_TAG=$TAG" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3
 }
 kill_lingering() {

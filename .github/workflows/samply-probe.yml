@@ -1,0 +1,25 @@
+name: samply probe (temporary)
+on:
+  push:
+    paths: [.github/workflows/samply-probe.yml]
+jobs:
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { flags: ["", "--vm-hack"] } }
+    steps:
+      - shell: pwsh
+        run: |
+          cargo install samply --version 0.13.1 --locked --quiet --root "$env:RUNNER_TEMP\s"
+          Invoke-WebRequest -OutFile adksetup.exe 'https://go.microsoft.com/fwlink/?linkid=2243390'
+          $s = Start-Process -Wait -PassThru .\adksetup.exe '/quiet /norestart /ceip off /features OptionId.WindowsPerformanceToolkit'
+          "adk exit $($s.ExitCode)"
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Windows Performance Toolkit\xperf.exe"
+      - shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $f = @("${{ matrix.flags }}".Split(' ', [StringSplitOptions]::RemoveEmptyEntries))
+          & "$env:RUNNER_TEMP\s\bin\samply.exe" record @f --save-only --no-open --unstable-presymbolicate --rate 250 -o p.json.gz -- python -c "import time;t=time.time()`nwhile time.time()-t<10: sum(range(1000))"
+          "samply exit $LASTEXITCODE"
+          Get-ChildItem p*
+          python -c "import gzip,json;p=json.load(gzip.open('p.json.gz'));print([(t['processName'],t['name'],t['samples']['length'],sum(x or 0 for x in t['samples'].get('threadCPUDelta',[]))) for t in p['threads']][:12]);print(p['meta'].get('sampleUnits'))"
