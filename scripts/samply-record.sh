@@ -42,7 +42,7 @@ if [ "$PLATFORM_OS" = macos ]; then
 fi
 exec 5<&0 7>&1 8>&2
 "$SAMPLY" record --save-only --no-open --unstable-presymbolicate --rate "${SAMPLY_RATE:-1000}" -o "$PROFILE" -- \
-  "${SHELL_COMMAND[@]}" -c 'work="$1"; shift; if [ -f "$work/tag" ]; then export SAMPLY_RECORD_TAG="$(<"$work/tag")" SAMPLY_DYLD="${DYLD_INSERT_LIBRARIES:-}"; [ -z "${SAMPLY_ONLY_JAVA:-}" ] || unset DYLD_INSERT_LIBRARIES; fi; : > "$work/started"; "$@" 1>&7 2>&8 7>&- 8>&-; echo $? > "$work/status"' \
+  "${SHELL_COMMAND[@]}" -c 'work="$1"; shift; if [ -f "$work/tag" ]; then export SAMPLY_RECORD_TAG="$(<"$work/tag")" SAMPLY_DYLD="${DYLD_INSERT_LIBRARIES:-}"; [ -z "${SAMPLY_ONLY_JAVA:-}" ] || unset DYLD_INSERT_LIBRARIES SAMPLY_ONLY_JAVA; fi; : > "$work/started"; "$@" 1>&7 2>&8 7>&- 8>&-; echo $? > "$work/status"' \
   _ "$WORK" "$@" <&5 5<&- >> "$PROFILE.log" 2>&1 &
 SAMPLY_PID=$!
 exec 5<&- 7>&- 8>&-
