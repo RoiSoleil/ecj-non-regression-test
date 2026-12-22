@@ -6,7 +6,7 @@ jobs:
   windows-arm64:
     runs-on: windows-11-arm
     timeout-minutes: 40
-    strategy: { fail-fast: false, matrix: { flags: ["", "--vm-hack"] } }
+    strategy: { fail-fast: false, matrix: { flags: [""] } }
     steps:
       - shell: pwsh
         run: |
@@ -22,4 +22,5 @@ jobs:
           & "$env:RUNNER_TEMP\s\bin\samply.exe" record @f --save-only --no-open --unstable-presymbolicate --rate 250 -o p.json.gz -- python -c "import time;t=time.time()`nwhile time.time()-t<10: sum(range(1000))"
           "samply exit $LASTEXITCODE"
           Get-ChildItem p*
-          python -c "import gzip,json;p=json.load(gzip.open('p.json.gz'));print([(t['processName'],t['name'],t['samples']['length'],sum(x or 0 for x in t['samples'].get('threadCPUDelta',[]))) for t in p['threads']][:12]);print(p['meta'].get('sampleUnits'))"
+          python -c "import ctypes;f=ctypes.c_int64();ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(f));print('qpc freq',f.value)"
+          python -c "import gzip,json;p=json.load(gzip.open('p.json.gz'));t=p['threads'][0];s=t['samples'];print(p['meta'].get('interval'),list(s));print({k:(v[:8],v[-4:]) for k,v in s.items() if isinstance(v,list)})"
