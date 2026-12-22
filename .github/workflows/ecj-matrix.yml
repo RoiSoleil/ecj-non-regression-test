@@ -325,19 +325,24 @@ jobs:
         continue-on-error: true
         shell: bash
         run: bash scripts/build-merapi.sh merapi-src "" merapi-maven.jar | tee -a "$GITHUB_STEP_SUMMARY"
-      # samply has no binary for Windows arm64: from crates.io, with the checksums of its Cargo.lock
+      # samply has no binary for Windows arm64, and gives every sample a CPU time of 0 there: built from its sources (the
+      # commit of the tag samply-v0.13.1) with a patch
       - uses: actions/cache@v6
         id: samply
         if: needs.setup.outputs.platform == 'windows-arm64' && github.event.inputs.samply != 'false'
         with:
           path: samply.exe
-          key: samply-0.13.1-windows-arm64
+          key: samply-0.13.1-windows-arm64-${{ hashFiles('settings/samply-windows-arm64.patch') }}
       - name: Build samply
         if: needs.setup.outputs.platform == 'windows-arm64' && github.event.inputs.samply != 'false' && steps.samply.outputs.cache-hit != 'true'
         continue-on-error: true
         run: |
-          cargo install samply --version 0.13.1 --locked --quiet --root "$RUNNER_TEMP/samply-root"
-          cp "$RUNNER_TEMP/samply-root/bin/samply.exe" .
+          git init -q samply-src
+          git -C samply-src fetch -q --depth 1 https://github.com/mstange/samply.git da75c28f367454c621e690eeb4e44ec2ebb29a78
+          git -C samply-src checkout -q FETCH_HEAD
+          git -C samply-src apply ../settings/samply-windows-arm64.patch
+          cargo build --release --locked --quiet --manifest-path samply-src/Cargo.toml -p samply
+          cp samply-src/target/release/samply.exe .
       - uses: actions/upload-artifact@v7
         if: steps.merapi.outcome == 'success'
         with:

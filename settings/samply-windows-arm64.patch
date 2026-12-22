@@ -1,0 +1,44 @@
+diff --git a/fxprof-processed-profile/src/cpu_delta.rs b/fxprof-processed-profile/src/cpu_delta.rs
+index c67b544..fcf8fa8 100644
+--- a/fxprof-processed-profile/src/cpu_delta.rs
++++ b/fxprof-processed-profile/src/cpu_delta.rs
+@@ -22,6 +22,12 @@ impl From<Duration> for CpuDelta {
+     }
+ }
+ 
++impl std::ops::AddAssign for CpuDelta {
++    fn add_assign(&mut self, other: Self) {
++        self.micros += other.micros;
++    }
++}
++
+ impl CpuDelta {
+     /// A CPU delta of zero.
+     pub const ZERO: Self = Self { micros: 0 };
+diff --git a/samply/src/windows/profile_context.rs b/samply/src/windows/profile_context.rs
+index 1dd668e..f17e816 100644
+--- a/samply/src/windows/profile_context.rs
++++ b/samply/src/windows/profile_context.rs
+@@ -1148,11 +1148,17 @@ impl ProfileContext {
+ 
+         let stack: Vec<StackFrame> = to_stack_frames(stack_address_iter, self.address_classifier);
+ 
+-        let cpu_delta_raw = self
+-            .context_switch_handler
+-            .consume_cpu_delta(&mut thread.context_switch_data);
+-        let cpu_delta =
+-            CpuDelta::from_nanos(cpu_delta_raw * self.timestamp_converter.raw_to_ns_factor);
++        // handle_sample and handle_cswitch, which come before the stack, have already consumed the CPU delta: it is in
++        // their pending samples.
++        let mut cpu_delta = CpuDelta::ZERO;
++        while thread
++            .samples_with_pending_stacks
++            .front()
++            .is_some_and(|s| s.timestamp <= timestamp_raw)
++        {
++            let sample = thread.samples_with_pending_stacks.pop_front().unwrap();
++            cpu_delta += sample.cpu_delta;
++        }
+         let timestamp = self.timestamp_converter.convert_time(timestamp_raw);
+         let stack_index = self.unresolved_stacks.convert(stack.into_iter().rev());
+         process.unresolved_samples.add_sample(
