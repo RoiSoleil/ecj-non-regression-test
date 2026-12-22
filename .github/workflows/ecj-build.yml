@@ -279,7 +279,7 @@ jobs:
       - name: Hottest functions of Merapi
         if: always() && matrix.label == 'merapi' && inputs.samply != 'false'
         # on Windows the profiles always hold the whole build
-        run: python3 scripts/samply-top.py samply $([ "$MERAPI_MODE" = fork ] && [ "$RUNNER_OS" != Windows ] || echo --lib merapi) | tee -a "$GITHUB_STEP_SUMMARY" || true
+        run: python3 scripts/samply-top.py samply --all 80 $([ "$MERAPI_MODE" = fork ] && [ "$RUNNER_OS" != Windows ] || echo --lib merapi) | tee -a "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         if: always() && matrix.label == 'merapi'
         with:

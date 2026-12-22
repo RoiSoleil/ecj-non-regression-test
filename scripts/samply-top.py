@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument('dir')
 parser.add_argument('--top', type=int, default=15)
 parser.add_argument('--lib', help='only the samples with a frame in a library whose name contains SUBSTRING')
+parser.add_argument('--all', type=int, default=0, metavar='N', help='first the N hottest functions of all the projects together')
 options = parser.parse_args()
 
 
@@ -134,6 +135,16 @@ print('### Merapi profiles (samply)')
 print()
 if not any(next(project.glob('*.json.gz'), None) for project in projects):
     print('No profile.')
+output, all_self, all_total, all_cpu_sum = [], collections.Counter(), collections.Counter(), 0.0
+
+
+def table(self_time, total_time, cpu, top):
+    lines = ['| Function | Self CPU | Self % | Total % |', '|---|---:|---:|---:|']
+    for name, value in self_time.most_common(top):
+        lines.append(f'| `{cell(name)}` | {value / 1e3:.0f} ms | {100 * value / cpu:.1f} % | {100 * total_time[name] / cpu:.1f} % |')
+    return '\n'.join(lines + [''])
+
+
 for project in projects:
     profiles = sorted(project.glob('*.json.gz'))
     if not profiles:
@@ -150,18 +161,22 @@ for project in projects:
         all_cpu += profile_all_cpu
         self_time.update(profile_self)
         total_time.update(profile_total)
-    print(f'#### {project.name}: {len(profiles)} profiles, {cpu / 1e6:.2f} s of CPU'
+    output.append(f'#### {project.name}: {len(profiles)} profiles, {cpu / 1e6:.2f} s of CPU'
           + (f' in the samples with a frame of {options.lib} (of {all_cpu / 1e6:.2f} s)' if options.lib else '')
           + (f', {len(unreadable)} unreadable' if unreadable else ''))
-    print()
+    output.append('')
     for line in unreadable:
-        print(f'- {cell(line)}')
+        output.append(f'- {cell(line)}')
     if unreadable:
-        print()
+        output.append('')
     if not cpu:
         continue
-    print('| Function | Self CPU | Self % | Total % |')
-    print('|---|---:|---:|---:|')
-    for name, value in self_time.most_common(options.top):
-        print(f'| `{cell(name)}` | {value / 1e3:.0f} ms | {100 * value / cpu:.1f} % | {100 * total_time[name] / cpu:.1f} % |')
+    output.append(table(self_time, total_time, cpu, options.top))
+    all_self.update(self_time)
+    all_total.update(total_time)
+    all_cpu_sum += cpu
+if options.all and all_cpu_sum:
+    print(f'#### All the projects together: {all_cpu_sum / 1e6:.2f} s of CPU')
     print()
+    print(table(all_self, all_total, all_cpu_sum, options.all))
+print('\n'.join(output))
