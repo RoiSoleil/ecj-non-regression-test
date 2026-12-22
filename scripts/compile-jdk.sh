@@ -2,7 +2,10 @@
 # Compiles the sources of some JDK modules (src.zip of the running JDK) with the batch compiler in $ECJ_JAR.
 # The modules are patched into the running JDK, so only the sources of the module itself are compiled.
 set -uo pipefail
-MODULES="${JDK_MODULES:-java.base java.xml java.net.http java.desktop}"
+. "$(dirname "$0")/platform.sh"
+# java.desktop on Linux only: on macOS and Windows, src.zip has sources of the X11 and GTK toolkits without the classes
+# that they need, and javac does not compile them either
+MODULES="${JDK_MODULES:-java.base java.xml java.net.http$([ "$PLATFORM_OS" != linux ] || echo " java.desktop")}"
 if [ -n "${JDK_SRC_DIR:-}" ]; then
   ln -sfn "$JDK_SRC_DIR" src
 elif [ -f "$JAVA_HOME/lib/src.zip" ]; then
@@ -31,8 +34,12 @@ for m in $MODULES; do
     java ${HEAP_OPTS:--Xms4g -Xmx4g -XX:+UseG1GC} ${JFR_OPTS:-} ${GC_OPTS:-} -m jdk.compiler/com.sun.tools.javac.Main -nowarn -Xmaxerrs 1000000 \
       -proc:none --patch-module "$m=src/$m" -d "out-$m" "@files-$m.txt" || status=1
   else
+    # on Windows, ECJ looks for the path of --patch-module, as it is given, at the start of the file names, in which it
+    # has replaced / by \ (Main.handlePatchModule): with a / no source file belongs to the module
+    patch="src/$m"
+    [ "$PLATFORM_OS" != windows ] || patch="src\\$m"
     java ${HEAP_OPTS:--Xms4g -Xmx4g -XX:+UseG1GC} ${JFR_OPTS:-} ${GC_OPTS:-} -cp "$ECJ_JAR" org.eclipse.jdt.internal.compiler.batch.Main "-$RELEASE" -nowarn -maxProblems 1000000 \
-      -proceedOnError --patch-module "$m=src/$m" -d none "@files-$m.txt" || status=1
+      -proceedOnError --patch-module "$m=$patch" -d none "@files-$m.txt" || status=1
   fi
 done
 exit $status

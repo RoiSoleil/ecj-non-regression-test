@@ -382,6 +382,8 @@ The JDK project needs a JDK with `lib/src.zip`; otherwise set `JDK_SRC_DIR` to a
 * The samply profiles of Merapi are recorded on Linux only.
 * Only the runs on Linux x64 are published on the dashboard: its trends, and the durations that plan the jobs, are those
   of one platform. The results of the others are in the summary and the artifacts of the run.
+* The JDK project leaves out `java.desktop` on macOS and Windows: their `src.zip` has X11 and GTK sources without the
+  classes that they need, and `javac` does not compile them either.
 * The projects were chosen because they build on Linux x64: some may not build elsewhere, with `javac` either.
 
 ## Known limits
