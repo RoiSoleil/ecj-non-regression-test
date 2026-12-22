@@ -418,13 +418,19 @@ measured_build() {
       echo '#include <stdlib.h>
         __attribute__((constructor)) static void clean(void) { unsetenv("DYLD_INSERT_LIBRARIES"); }' > "$rd/clean.c"
       clang -dynamiclib -o "$rd/clean.dylib" "$rd/clean.c" >>"$LOG" 2>&1 || echo "== no clang: no profile of the java of Maven" >>"$LOG"
+      # mvn always runs $JAVA_HOME/bin/java: a JAVA_HOME of links, whose java is a script
+      local java_home
+      java_home="$(realpath "$rd")/jdk"
+      mkdir -p "$java_home/bin"
+      for entry in "$JDK_HOME"/*; do [ "${entry##*/}" = bin ] || ln -s "$entry" "$java_home/"; done
+      for entry in "$JDK_HOME"/bin/*; do [ "${entry##*/}" = java ] || ln -s "$entry" "$java_home/bin/"; done
       {
         echo '#!/bin/sh'
         printf '[ -z "$SAMPLY_DYLD" ] || [ ! -f %q ] || export DYLD_INSERT_LIBRARIES="$SAMPLY_DYLD":%q\n' "$(realpath "$rd")/clean.dylib" "$(realpath "$rd")/clean.dylib"
-        echo 'exec "$JAVA_HOME/bin/java" "$@"'
-      } > "$rd/java"
-      chmod +x "$rd/java"
-      printf 'export JAVACMD=%q\n%s\n' "$(realpath "$rd/java")" "$CMD" > "$rd/command.sh"
+        printf 'exec %q "$@"\n' "$JDK_HOME/bin/java"
+      } > "$java_home/bin/java"
+      chmod +x "$java_home/bin/java"
+      printf 'export JAVA_HOME=%q\n%s\n' "$java_home" "$CMD" > "$rd/command.sh"
     fi
     SAMPLY_ONLY_JAVA=1 SAMPLY_RATE="${SAMPLY_MAVEN_RATE:-250}" bash "$ROOT/scripts/samply-record.sh" "$SAMPLY_MAVEN" \
       python3 "$ROOT/scripts/measure.py" "$rd/time" timeout -k 60 "${BUILD_TIMEOUT:-5400}" bash "$rd/command.sh" >"$rd/run.log" 2>&1 9>&-
