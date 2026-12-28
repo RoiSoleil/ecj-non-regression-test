@@ -1,0 +1,135 @@
+name: Unit tests, javac against Merapi
+
+on:
+  push:
+    branches: [tests-comparison]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-comparison
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      merapi: ${{ steps.plan.outputs.merapi }}
+      jdk: ${{ steps.plan.outputs.jdk }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - id: plan
+        run: |
+          python3 scripts/tests-plan.py > plan.json
+          echo "jobs=$(jq -c .jobs plan.json)" >> "$GITHUB_OUTPUT"
+          echo "merapi=$(jq -r .merapi plan.json)" >> "$GITHUB_OUTPUT"
+          echo "jdk=$(python3 scripts/plan.py --exact-jdk 25)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with: { name: plan, path: plan.json }
+
+  merapi:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7
+        with:
+          repository: RoiSoleil/merapi
+          ref: ${{ needs.plan.outputs.merapi }}
+          path: merapi-src
+          persist-credentials: false
+      - uses: ./.github/actions/setup-jdk
+        with: { version: "${{ needs.plan.outputs.jdk }}" }
+      - uses: ./.github/actions/setup-maven
+      - name: Build Merapi and merapi-maven
+        env:
+          MERAPI_SHA: ${{ needs.plan.outputs.merapi }}
+        run: |
+          [ "$(git -C merapi-src rev-parse HEAD)" = "$MERAPI_SHA" ]
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          bash scripts/build-merapi.sh merapi-src merapi merapi-maven.jar | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum merapi merapi-maven.jar | tee -a "$GITHUB_STEP_SUMMARY"
+          cp "$HOME/.cache/maven-dist/apache-maven-3.9.9-bin.tar.gz" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: merapi
+          path: |
+            merapi
+            merapi-maven.jar
+            apache-maven-3.9.9-bin.tar.gz
+          if-no-files-found: error
+
+  tests:
+    needs: [plan, merapi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-jdk
+        with: { version: "${{ matrix.jdk }}" }
+      - name: Free disk space (in the background)
+        run: sudo nohup ionice -c 2 -n 7 nice -n 10 rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
+      - uses: actions/download-artifact@v8.0.2
+        with: { name: merapi }
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/m2-seed
+          key: m2-seed-${{ hashFiles('settings/m2-seed.txt', 'scripts/seed-m2.sh') }}-
+          restore-keys: m2-seed-${{ hashFiles('settings/m2-seed.txt', 'scripts/seed-m2.sh') }}-
+      - name: Maven, Merapi and the seed of the local repository
+        run: |
+          chmod +x merapi
+          tar xzf apache-maven-3.9.9-bin.tar.gz -C "$HOME"
+          echo "$HOME/apache-maven-3.9.9/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.m2/repository"
+          [ ! -d "$HOME/.cache/m2-seed" ] || cp -r "$HOME/.cache/m2-seed/." "$HOME/.m2/repository/"
+      - name: Unit tests with both compilers
+        env:
+          NAME: ${{ matrix.name }}
+        run: bash scripts/tests-project.sh "$NAME"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tests-${{ matrix.name }}
+          path: out
+          retention-days: 30
+
+  report:
+    needs: [plan, tests]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8.0.2
+        with: { name: plan }
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: tests-*
+          path: artifacts
+      - run: python3 -I scripts/tests-report.py plan.json artifacts report.json | tee report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: report
+          path: |
+            report.md
+            report.json
