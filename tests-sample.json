@@ -1,0 +1,11 @@
+{
+  "merapi": "28e440388ab495a804ec8aff00b6040ad2d9e72b",
+  "seed": "28e440388ab495a804ec8aff00b6040ad2d9e72b",
+  "fixed": [
+    "Guava", "ApacheCommonsLang", "ApacheCommonsCollections", "ApacheCommonsMath", "ApacheCommonsIO",
+    "ApacheCommonsCodec", "ApacheCommonsCompress", "CommonsText", "CommonsCsv", "CommonsBcel",
+    "JacksonCore", "JacksonDatabind", "Gson", "Jsoup", "Javaparser",
+    "Mybatis3", "Javassist", "Vavr", "Jgrapht", "HttpcomponentsCore"
+  ],
+  "drawn": 40
+}
