@@ -125,6 +125,9 @@ jobs:
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -135,9 +138,26 @@ jobs:
           pattern: classes-*
           path: artifacts
       - run: python3 -I scripts/classes-report.py plan.json artifacts report.json | tee report.md >> "$GITHUB_STEP_SUMMARY"
+      - id: previous
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous }}
+        run: |
+          RUN="$(bash scripts/classes-previous.sh)"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+      - name: Causes, and changes since the previous run
+        env:
+          RUN: ${{ steps.previous.outputs.run }}
+        run: |
+          BEFORE=-; [ -z "$RUN" ] || BEFORE=previous/report.json
+          python3 -I scripts/classes-causes.py report.json "$BEFORE" "the run $RUN" causes.json | tee causes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: report
           path: |
             report.md
             report.json
+            causes.md
+            causes.json

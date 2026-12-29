@@ -5,7 +5,11 @@ The workflow `Class files, javac against Merapi` (branch `classes-comparison`) c
 share the job, the directory, the JDK, the poms and the proof of the compiler described in [TESTS.md](TESTS.md)
 (`scripts/sides.sh`); the command is the one of `projects.json`.
 
-* `classes-run.json`: the commit of Merapi under test, and the projects (empty: all of them). A push starts a run.
+* `scripts/classes-run.sh <tag or commit>` starts a run with any version of Merapi (`--projects a,b` for some projects,
+  `--previous <run>` for the run to compare with). A tag that has a release is tested with its published archive,
+  checked against `SHA256SUMS`; any other version is built.
+* `classes-run.json`: the version of Merapi, the projects (empty: all of them) and the first run to compare with, for a
+  push: a push that changes this file also starts a run.
 * `classes-weights.json`: class files and build times of the run 52141068671. The projects with the most class files
   start first; the short ones share a job.
 
@@ -31,6 +35,10 @@ bootstrap methods, synthetic members, order of the members.
   workflow runs it before the builds.
 
 ## Results
+
+`causes.md` sorts the class files that still differ by cause, those that may change the behaviour first, and compares
+them with the last complete run: newly different, repaired, by cause (`scripts/classes-causes.py`). The causes are
+deduced from the differences: they say what to look at, not that a program behaves differently.
 
 The artifact `report` has the summary; `classes-<id>` has, for each project of the job, `verdict.json` and
 `pairs.tar.gz`: the class files that still differ (at most 300 of each project, one of each kind of difference first).
