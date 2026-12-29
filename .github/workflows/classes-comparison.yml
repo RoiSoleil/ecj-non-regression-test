@@ -1,14 +1,27 @@
 name: Class files, javac against Merapi
+run-name: "Class files of Merapi ${{ inputs.merapi || '(classes-run.json)' }}, ${{ inputs.projects && 'some projects' || 'all projects' }}"
 
 on:
   push:
     branches: [classes-comparison]
+    paths: [classes-run.json]
+  workflow_dispatch:
+    inputs:
+      merapi:
+        description: "Tag (the published archive is used when there is one) or commit of RoiSoleil/merapi"
+        required: true
+      projects:
+        description: "Comma separated project names (default: all)"
+        required: false
+      previous:
+        description: "Run to compare with (default: the last complete run on all the projects)"
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: classes-comparison
+  group: classes-comparison-${{ inputs.projects && 'some' || 'all' }}
   cancel-in-progress: false
 
 defaults:
@@ -27,6 +40,9 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - id: plan
+        env:
+          MERAPI_REF: ${{ inputs.merapi }}
+          PROJECTS: ${{ inputs.projects }}
         run: |
           python3 scripts/classes-plan.py > plan.json 2> plan.txt || { cat plan.txt; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" < plan.txt
@@ -43,25 +59,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/checkout@v7
-        with:
-          repository: RoiSoleil/merapi
-          ref: ${{ needs.plan.outputs.merapi }}
-          path: merapi-src
-          persist-credentials: false
       - uses: ./.github/actions/setup-jdk
         with: { version: "${{ needs.plan.outputs.jdk }}" }
       - uses: ./.github/actions/setup-maven
-      - name: Build Merapi and merapi-maven
+      - name: Get Merapi and merapi-maven
         env:
-          MERAPI_SHA: ${{ needs.plan.outputs.merapi }}
+          MERAPI_REF: ${{ needs.plan.outputs.merapi }}
         run: |
-          [ "$(git -C merapi-src rev-parse HEAD)" = "$MERAPI_SHA" ]
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
-          bash scripts/build-merapi.sh merapi-src merapi merapi-maven.jar | tee -a "$GITHUB_STEP_SUMMARY"
+          bash scripts/classes-merapi.sh "$MERAPI_REF" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 scripts/classes-selftest.py
-          sha256sum merapi merapi-maven.jar | tee -a "$GITHUB_STEP_SUMMARY"
           cp "$HOME/.cache/maven-dist/apache-maven-3.9.9-bin.tar.gz" .
       - uses: actions/upload-artifact@v7
         with:

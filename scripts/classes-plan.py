@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 import pathlib
 import sys
 
@@ -14,7 +15,9 @@ ROOT = plan.ROOT
 settings = json.loads((ROOT / 'classes-run.json').read_text())
 weights = json.loads((ROOT / 'classes-weights.json').read_text())
 projects = json.loads((ROOT / 'projects.json').read_text())
-selection = settings.get('projects') or [project['name'] for project in projects]
+settings['merapi'] = os.environ.get('MERAPI_REF') or settings['merapi']
+settings['projects'] = [name.strip() for name in os.environ.get('PROJECTS', '').split(',') if name.strip()] or settings['projects']
+selection = settings['projects'] or [project['name'] for project in projects]
 unknown = sorted(set(selection) - {project['name'] for project in projects})
 if unknown:
     sys.exit(f'unknown projects: {unknown}')
